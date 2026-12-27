@@ -38,6 +38,8 @@ internal fun resolveLocationForSearch(
         if (!stationCompetes) return exactAddress
     }
 
+    addresses.singleOrNull { it.matchesNumberedAddress(query) }?.let { return it }
+
     val exactAny = apiResults.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
     if (exactAny != null && exactAny.type == LocationType.STATION) return exactAny
 
@@ -48,4 +50,16 @@ internal fun resolveLocationForSearch(
     if (stations.size == 1 && addresses.isEmpty()) return stations.first()
     if (apiResults.size == 1) return apiResults.first()
     return null
+}
+
+
+private val addressWord = Regex("""[\p{L}\p{N}]+""")
+
+/** DB can return a city-first display label for a street-first query. */
+internal fun Location.matchesNumberedAddress(query: String): Boolean {
+    if (type != LocationType.ADDRESS) return false
+    val words = addressWord.findAll(query.lowercase()).map { it.value }.toList()
+    if (words.size < 2 || words.none { it.any(Char::isDigit) }) return false
+    val candidateWords = addressWord.findAll(name.lowercase()).map { it.value }.toSet()
+    return candidateWords.containsAll(words)
 }

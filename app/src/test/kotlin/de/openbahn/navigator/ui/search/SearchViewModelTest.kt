@@ -631,14 +631,17 @@ class SearchViewModelTest {
     @Test
     fun search_resolvesTypedViaAddress() = runTest(dispatcher) {
         val address = Location(
-            id = haltIdForCoordinates(53.55, 10.0, "Reeperbahn 1, Hamburg", typeCode = 2),
-            name = "Reeperbahn 1, Hamburg",
+            id = haltIdForCoordinates(53.55, 10.0, "Hamburg - St. Pauli, Reeperbahn 1", typeCode = 2),
+            name = "Hamburg - St. Pauli, Reeperbahn 1",
             type = LocationType.ADDRESS,
             latitude = 53.55,
             longitude = 10.0,
         )
         coEvery { searchRepository.searchLocations(match { it.contains("Reeperbahn") }, any()) } returns
-            listOf(address)
+            listOf(
+                address.copy(id = "different-address", name = "Hamburg - St. Pauli, Reeperbahn 10"),
+                address,
+            )
         val optionsSlot = slot<JourneySearchOptions>()
         coEvery {
             searchRepository.searchJourneys(any(), any(), capture(optionsSlot), any(), any())

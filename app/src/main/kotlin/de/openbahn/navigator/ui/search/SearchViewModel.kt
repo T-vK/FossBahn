@@ -756,7 +756,7 @@ class SearchViewModel(
             delay(300)
             if (_state.value.activeViaIndex != index) return@launch
             val api = liveAutocomplete(query)
-                .filter { it.name.matchesAutocompleteQuery(query.trim()) }
+                .filter { it.name.matchesAutocompleteQuery(query.trim()) || it.matchesNumberedAddress(query) }
                 .excludingStations(_state.value, excludeViaIndex = index)
             applyViaSuggestions(index, mergeSuggestions(local, api, query))
         }
