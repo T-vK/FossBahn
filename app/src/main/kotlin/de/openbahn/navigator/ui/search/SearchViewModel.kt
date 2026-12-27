@@ -539,9 +539,15 @@ class SearchViewModel(
     fun removeViaStop(index: Int) {
         dismissLocationStatus()
         _state.update { state ->
+            val remaining = state.viaStops.filterIndexed { i, _ -> i != index }
             state.copy(
-                viaStops = state.viaStops.filterIndexed { i, _ -> i != index },
-                activeViaIndex = if (state.activeViaIndex == index) null else state.activeViaIndex,
+                viaStops = remaining,
+                showViaStopsEditor = remaining.isNotEmpty() && state.showViaStopsEditor,
+                activeViaIndex = when (state.activeViaIndex) {
+                    null -> null
+                    index -> null
+                    else -> if (state.activeViaIndex > index) state.activeViaIndex - 1 else state.activeViaIndex
+                },
                 viaSuggestions = emptyList(),
             )
         }
@@ -687,6 +693,26 @@ class SearchViewModel(
         search()
     }
 
+    private suspend fun resolveViaFields(
+        snapshot: SearchUiState,
+        gps: Location?,
+    ): List<ViaStopField>? {
+        val resolved = ArrayList<ViaStopField>(snapshot.viaStops.size)
+        for ((index, field) in snapshot.viaStops.withIndex()) {
+            val location = when {
+                field.usesGps -> gps ?: return null
+                field.location != null || field.query.isBlank() -> field.location
+                else -> {
+                    val suggestions = snapshot.viaSuggestions.takeIf { index == snapshot.activeViaIndex }.orEmpty()
+                    resolveLocation("via$index", field.query, selected = null, suggestions = suggestions)
+                        ?: return null
+                }
+            }
+            resolved += field.copy(location = location)
+        }
+        return resolved
+    }
+
     private fun searchOptionsWithVia(): JourneySearchOptions {
         val state = _state.value
         var options = state.options.copy(
@@ -730,7 +756,7 @@ class SearchViewModel(
             delay(300)
             if (_state.value.activeViaIndex != index) return@launch
             val api = liveAutocomplete(query)
-                .filter { it.name.matchesAutocompleteQuery(query.trim()) }
+                .filter { it.name.matchesAutocompleteQuery(query.trim()) || it.matchesNumberedAddress(query) }
                 .excludingStations(_state.value, excludeViaIndex = index)
             applyViaSuggestions(index, mergeSuggestions(local, api, query))
         }
@@ -787,9 +813,8 @@ class SearchViewModel(
         )
         predictionsJob?.cancel()
         searchGeneration++
-        // Keep suggestion snapshots for resolve — the UI clears them when search starts.
-        val fromSuggestionsSnapshot = _state.value.fromSuggestions
-        val toSuggestionsSnapshot = _state.value.toSuggestions
+        // Clearing suggestions for the loading UI must not change this search's inputs.
+        val snapshot = _state.value
         _state.update {
             it.copy(
                 isLoading = true,
@@ -801,8 +826,10 @@ class SearchViewModel(
                 info = null,
                 hasSearched = true,
                 activeLocationField = ActiveLocationField.NONE,
+                activeViaIndex = null,
                 fromSuggestions = emptyList(),
                 toSuggestions = emptyList(),
+                viaSuggestions = emptyList(),
                 journeys = if (replaceResults) emptyList() else it.journeys,
                 ratedJourneys = if (replaceResults) emptyList() else it.ratedJourneys,
                 hiddenArrivalJourneys = if (replaceResults) emptyList() else it.hiddenArrivalJourneys,
@@ -812,18 +839,13 @@ class SearchViewModel(
         }
         val from: Location
         val to: Location
+        val resolvedViaFields: List<ViaStopField>
         try {
-            val resolvedFrom = if (_state.value.fromUsesGps) gps else resolveLocation(
-                "from",
-                _state.value.fromQuery,
-                _state.value.from,
-                fromSuggestionsSnapshot,
+            val resolvedFrom = if (snapshot.fromUsesGps) gps else resolveLocation(
+                "from", snapshot.fromQuery, snapshot.from, snapshot.fromSuggestions,
             )
-            val resolvedTo = if (_state.value.toUsesGps) gps else resolveLocation(
-                "to",
-                _state.value.toQuery,
-                _state.value.to,
-                toSuggestionsSnapshot,
+            val resolvedTo = if (snapshot.toUsesGps) gps else resolveLocation(
+                "to", snapshot.toQuery, snapshot.to, snapshot.toSuggestions,
             )
             if (resolvedFrom == null || resolvedTo == null) {
                 OpenBahnDebugLog.w("Search", "search() aborted: could not resolve stations")
@@ -832,6 +854,14 @@ class SearchViewModel(
             }
             from = resolvedFrom
             to = resolvedTo
+            val resolvedVias = resolveViaFields(snapshot, gps)
+            if (resolvedVias == null) {
+                _state.update { it.copy(isLoading = false, error = "error_select_via_stop", showViaStopsEditor = true) }
+                return
+            }
+            resolvedViaFields = resolvedVias
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: DbApiBlockedException) {
             OpenBahnDebugLog.w("Search", "search() aborted: location API blocked (${e.message})")
             _state.update { it.copy(isLoading = false, error = "error_api_blocked") }
@@ -853,18 +883,22 @@ class SearchViewModel(
             _state.update { it.copy(isLoading = false, error = "error_search_failed") }
             return
         }
-        _state.update {
-            it.copy(
-                from = from, to = to,
-                viaStops = it.viaStops.map { field ->
-                    if (field.usesGps) field.copy(location = gps) else field
-                },
-            )
+        val current = _state.value
+        if (current.viaStops != snapshot.viaStops ||
+            current.fromQuery != snapshot.fromQuery || current.toQuery != snapshot.toQuery ||
+            current.fromUsesGps != snapshot.fromUsesGps || current.toUsesGps != snapshot.toUsesGps ||
+            current.from != snapshot.from || current.to != snapshot.to
+        ) {
+            _state.update { it.copy(isLoading = false) }
+            return
         }
-        val searched = _state.value
+        _state.update { it.copy(from = from, to = to, viaStops = resolvedViaFields) }
         viewModelScope.launch {
-            if (!searched.fromUsesGps) locationHistory.recordUsed(from)
-            if (!searched.toUsesGps) locationHistory.recordUsed(to)
+            if (!snapshot.fromUsesGps) locationHistory.recordUsed(from)
+            if (!snapshot.toUsesGps) locationHistory.recordUsed(to)
+            resolvedViaFields.filterNot { it.usesGps }.mapNotNull { it.location }.forEach {
+                locationHistory.recordUsed(it)
+            }
         }
         runSearch(from, to, pagingReference = null, replaceResults = replaceResults)
     }

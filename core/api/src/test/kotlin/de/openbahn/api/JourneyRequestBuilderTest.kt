@@ -2,10 +2,12 @@ package de.openbahn.api
 
 import de.openbahn.model.AccessibilityFilter
 import de.openbahn.model.JourneySearchOptions
-import de.openbahn.api.haltIdForCoordinates
 import de.openbahn.model.Location
 import de.openbahn.model.LocationType
 import de.openbahn.model.TransportProduct
+import de.openbahn.model.ViaStop
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -101,6 +103,24 @@ class JourneyRequestBuilderTest {
     }
 
     @Test
+    fun `web and mobile keep the exact coordinate halt ids for via points`() {
+        val address = haltIdForCoordinates(53.55, 10.0, "Reeperbahn 1, Hamburg", typeCode = 2)
+        val poi = haltIdForCoordinates(53.56, 10.01, "Museum", typeCode = 4)
+        val options = JourneySearchOptions(viaStops = listOf(ViaStop(address), ViaStop(poi, 10)))
+        val time = LocalDateTime.of(2026, 12, 27, 12, 0)
+        val web = JourneyRequestBuilder.build(berlin, munich, options, time)
+        val mobile = JourneyRequestBuilder.buildMobile(berlin, munich, options, time)
+
+        val webVia = web.getValue("zwischenhalte").jsonArray.map { it.jsonObject }
+        val mobileVia = mobile.getValue("reiseHin").jsonObject.getValue("wunsch").jsonObject
+            .getValue("viaLocations").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(address, poi), webVia.map { it.getValue("id").jsonPrimitive.content })
+        assertEquals(listOf(address, poi), mobileVia.map { it.getValue("locationId").jsonPrimitive.content })
+        assertEquals("10", webVia[1].getValue("aufenthaltsdauer").jsonPrimitive.content)
+        assertEquals("10", mobileVia[1].getValue("aufenthaltsdauer").jsonPrimitive.content)
+    }
+
+    @Test
     fun `via stop uses bahn halt id`() {
         val body = JourneyRequestBuilder.build(
             berlin,
@@ -155,6 +175,12 @@ class JourneyRequestBuilderTest {
         val halt = body["abfahrtsHalt"]!!.toString().trim('"')
         assertTrue(halt.contains("@X="))
         assertTrue(halt.contains("@Y="))
+    }
+
+    @Test
+    fun `haltIdForJourney keeps address lid when called with id only`() {
+        val id = haltIdForCoordinates(53.55, 10.0, "Reeperbahn 1, Hamburg", typeCode = 2)
+        assertEquals(id, haltIdForJourney(id))
     }
 
     @Test

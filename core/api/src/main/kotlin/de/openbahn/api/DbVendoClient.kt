@@ -17,6 +17,7 @@ import de.openbahn.model.JourneySearchOptions
 import de.openbahn.model.JourneySearchResult
 import de.openbahn.model.Leg
 import de.openbahn.model.Location
+import de.openbahn.model.LocationType
 import de.openbahn.model.StopEvent
 import de.openbahn.model.StationBoard
 import de.openbahn.model.TransportProduct
@@ -139,6 +140,23 @@ class DbVendoClient(
         options: JourneySearchOptions = JourneySearchOptions(),
         whenTime: LocalDateTime = LocalDateTime.now(),
         pagingReference: String? = null,
+    ): JourneySearchResult {
+        if (options.viaStops.any { locationTypeFromHaltId(it.locationId) == LocationType.ADDRESS }) {
+            // Independent timetable pages do not have a shared pagination token.
+            if (pagingReference != null) return JourneySearchResult()
+            return searchViaAddresses(from, to, options, whenTime) { start, end, segmentOptions, time ->
+                searchSingleJourneyPage(start, end, segmentOptions, time, pagingReference = null)
+            }
+        }
+        return searchSingleJourneyPage(from, to, options, whenTime, pagingReference)
+    }
+
+    private suspend fun searchSingleJourneyPage(
+        from: Location,
+        to: Location,
+        options: JourneySearchOptions,
+        whenTime: LocalDateTime,
+        pagingReference: String?,
     ): JourneySearchResult {
         val normalizedWhen = whenTime.withNano(0)
         val apiWhen = JourneySearchTime.forApiRequest(whenTime, options.arrivalSearch)
