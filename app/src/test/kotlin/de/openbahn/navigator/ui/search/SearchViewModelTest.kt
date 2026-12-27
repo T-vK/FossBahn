@@ -16,6 +16,7 @@ import de.openbahn.navigator.data.UserPreferencesRepository
 import android.app.Application
 import de.openbahn.navigator.domain.JourneySearchRepository
 import de.openbahn.navigator.location.DeviceLocationProvider
+import de.openbahn.navigator.location.LastKnownGpsPosition
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -511,20 +512,57 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun currentLocation_showsWaitingAndReportsMissingFix() = runTest(dispatcher) {
+    fun currentLocation_waitsOnSearchAndRequiresConsentForLastKnownFix() = runTest(dispatcher) {
         val fix = CompletableDeferred<Location?>()
-        every { deviceLocation.hasLocationPermission() } returns true
-        every { deviceLocation.isLocationEnabled() } returns true
-        coEvery { deviceLocation.resolveCurrentLocation() } coAnswers { fix.await() }
+        val previous = Location(id = "gps", name = "53.55, 10.00")
+        every { deviceLocation.hasPrecisePermission() } returns true
+        every { deviceLocation.isGpsEnabled() } returns true
+        every { deviceLocation.lastKnownGpsPosition() } returns LastKnownGpsPosition(previous, 0, 40)
+        coEvery { deviceLocation.findFreshGpsFix() } coAnswers { fix.await() }
         val viewModel = createViewModel()
 
         viewModel.useCurrentLocationForFrom()
+        viewModel.selectTo(munich)
+        runCurrent()
+        assertTrue(viewModel.state.value.fromUsesGps)
+        coVerify(exactly = 0) { deviceLocation.findFreshGpsFix() }
+
+        viewModel.search()
         runCurrent()
         assertEquals("location_waiting", viewModel.state.value.locationStatus)
-
         fix.complete(null)
         advanceUntilIdle()
         assertEquals("error_location_unavailable", viewModel.state.value.locationStatus)
+        assertEquals(previous, viewModel.state.value.gpsFallback?.location)
+        coVerify(exactly = 0) { searchRepository.searchJourneys(any(), any(), any(), any(), any()) }
+
+        viewModel.searchWithLastKnownPosition()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.usingLastKnownPosition)
+        coVerify(exactly = 1) { searchRepository.searchJourneys(previous, munich, any(), any(), any()) }
+    }
+
+    @Test
+    fun searchingAgainChecksGpsEvenAfterASuccessfulFix() = runTest(dispatcher) {
+        val first = Location(id = "first-fix", name = "53.55, 10.00")
+        val second = Location(id = "second-fix", name = "53.56, 10.01")
+        every { deviceLocation.hasPrecisePermission() } returns true
+        every { deviceLocation.isGpsEnabled() } returns true
+        coEvery { deviceLocation.findFreshGpsFix() } returnsMany listOf(first, second)
+        val viewModel = createViewModel()
+        viewModel.planTripToFavorite(munich)
+        assertTrue(viewModel.state.value.returnToForm)
+        assertTrue(viewModel.state.value.searchFromFavorite)
+        assertTrue(viewModel.state.value.fromUsesGps)
+
+        viewModel.search()
+        advanceUntilIdle()
+        viewModel.search()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { searchRepository.searchJourneys(first, munich, any(), any(), any()) }
+        coVerify(exactly = 1) { searchRepository.searchJourneys(second, munich, any(), any(), any()) }
+        assertEquals(second, viewModel.state.value.from)
     }
 
     @Test

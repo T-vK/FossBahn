@@ -4,15 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +23,9 @@ import de.openbahn.navigator.R
 import de.openbahn.navigator.data.ExternalMapProvider
 import de.openbahn.navigator.data.StationIndex
 import de.openbahn.navigator.data.UserPreferencesRepository
+import de.openbahn.navigator.ui.components.ActionSheet
+import de.openbahn.navigator.ui.components.ActionSheetGroup
+import de.openbahn.navigator.ui.components.ActionSheetItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -153,31 +153,30 @@ fun NavigateToStopIconButton(
 }
 
 @Composable
-fun StopMapActionsDialog(
+fun StopMapActionsSheet(
     stop: StopEvent,
     onDismiss: () -> Unit,
     walkingOrigin: StopEvent? = null,
 ) {
     val open = rememberOpenExternalMap(stop.name, stop.id, walkingOrigin = walkingOrigin)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stop.name) },
-        text = {
-            Column {
-                TextButton(onClick = {
+    ActionSheet(stop.name, Icons.Default.Place, onDismiss) {
+        ActionSheetGroup {
+            ActionSheetItem(
+                title = stringResource(R.string.navigate_to_stop),
+                icon = Icons.Default.Map,
+                onClick = {
                     open(false)
                     onDismiss()
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.navigate_to_stop))
-                }
-                TextButton(onClick = {
+                },
+            )
+            ActionSheetItem(
+                title = stringResource(R.string.navigate_external),
+                icon = Icons.Default.Navigation,
+                onClick = {
                     open(true)
                     onDismiss()
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.navigate_here))
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+                },
+            )
+        }
+    }
 }

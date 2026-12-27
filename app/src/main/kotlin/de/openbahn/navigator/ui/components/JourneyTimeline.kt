@@ -69,7 +69,7 @@ import de.openbahn.model.stopTimelinessIsEstimate
 import de.openbahn.model.toleranceMinutesForStop
 import de.openbahn.navigator.R
 import de.openbahn.navigator.ui.util.NavigateToStopIconButton
-import de.openbahn.navigator.ui.util.StopMapActionsDialog
+import de.openbahn.navigator.ui.util.StopMapActionsSheet
 import de.openbahn.navigator.ui.util.formatJourneyClock
 import java.time.Duration
 import java.time.LocalDateTime
@@ -398,7 +398,7 @@ internal fun WalkingTimelineBlock(
 ) {
     var showMapActions by remember(leg) { mutableStateOf(false) }
     if (showMapActions) {
-        StopMapActionsDialog(leg.destination, { showMapActions = false }, walkingOrigin = leg.origin)
+        StopMapActionsSheet(leg.destination, { showMapActions = false }, walkingOrigin = leg.origin)
     }
     val duration = leg.durationMinutes?.let { formatDurationMinutesShort(it) }
     Row(
@@ -489,7 +489,7 @@ private fun TimelineStopRow(
 ) {
     var showMapActions by remember(stop.id, stop.name) { mutableStateOf(false) }
     if (showMapActions) {
-        StopMapActionsDialog(stop, { showMapActions = false })
+        StopMapActionsSheet(stop, { showMapActions = false })
     }
     val delay = stop.delayMinutes
         ?: delayMinutesFromTimes(stop.scheduledTime, stop.prognosedTime)

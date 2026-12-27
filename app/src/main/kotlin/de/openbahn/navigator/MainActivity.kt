@@ -195,11 +195,15 @@ class MainActivity : AppCompatActivity() {
                                     onBack = { navController.popBackStack() },
                                     onSearchRoute = { navController.popBackStack() },
                                     onSetFrom = {
-                                        searchViewModel.selectFrom(it)
+                                        searchViewModel.selectFavoriteStation(it, asOrigin = true)
                                         navController.popBackStack()
                                     },
                                     onSetDestination = {
-                                        searchViewModel.selectTo(it)
+                                        searchViewModel.selectFavoriteStation(it, asOrigin = false)
+                                        navController.popBackStack()
+                                    },
+                                    onPlanTrip = {
+                                        searchViewModel.planTripToFavorite(it)
                                         navController.popBackStack()
                                     },
                                 )

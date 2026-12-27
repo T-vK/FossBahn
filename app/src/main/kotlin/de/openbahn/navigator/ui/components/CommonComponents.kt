@@ -81,7 +81,7 @@ import de.openbahn.navigator.domain.JourneySearchRepository
 import org.koin.compose.koinInject
 import de.openbahn.navigator.ui.util.CopyJourneyIconButton
 import de.openbahn.navigator.ui.util.ShareJourneyIconButton
-import de.openbahn.navigator.ui.util.StopMapActionsDialog
+import de.openbahn.navigator.ui.util.StopMapActionsSheet
 import de.openbahn.navigator.ui.search.transferStationLocation
 import de.openbahn.navigator.ui.util.formatDurationMinutes
 import de.openbahn.navigator.ui.util.formatJourneyClock
@@ -126,7 +126,7 @@ fun JourneyCard(
 ) {
     var detailsExpanded by remember(journey.id) { mutableStateOf(expanded) }
     var mapStop by remember(journey.id) { mutableStateOf<StopEvent?>(null) }
-    mapStop?.let { StopMapActionsDialog(it, { mapStop = null }) }
+    mapStop?.let { StopMapActionsSheet(it, { mapStop = null }) }
     val context = LocalContext.current
     val bookingUri = remember(journey.id, journey.refreshToken) { journeyBookingUri(journey) }
 

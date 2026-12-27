@@ -22,7 +22,15 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.GpsOff
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Settings as SettingsGlyph
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
@@ -44,9 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -65,12 +70,17 @@ import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
 import de.openbahn.navigator.R
 import de.openbahn.navigator.navigation.JourneyNavigation
+import de.openbahn.navigator.ui.components.ActionSheet
+import de.openbahn.navigator.ui.components.ActionSheetGroup
+import de.openbahn.navigator.ui.components.ActionSheetItem
 import de.openbahn.navigator.ui.components.ErrorBanner
 import de.openbahn.navigator.ui.components.JourneyCard
 import de.openbahn.navigator.ui.components.LoadingIndicator
 import de.openbahn.navigator.data.stableKey
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,38 +95,89 @@ fun SearchScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val dismissKeyboard = rememberDismissSearchKeyboard()
-    var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
-        val granted = grants.values.any { it }
-        if (granted) {
-            pendingLocationAction?.invoke()
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+            viewModel.search()
         } else {
             viewModel.reportLocationPermissionDenied()
         }
-        pendingLocationAction = null
     }
 
-    fun requestLocationThen(action: () -> Unit) {
-        val fineGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        val coarseGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (fineGranted || coarseGranted) {
-            action()
-        } else {
-            pendingLocationAction = action
+    fun submitSearch() {
+        dismissKeyboard()
+        if (state.needsGps && ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
             locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ),
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
             )
+        } else {
+            viewModel.search()
+        }
+    }
+
+    LaunchedEffect(state.returnToForm, state.searchFromFavorite) {
+        if (state.returnToForm) {
+            dismissKeyboard()
+            listState.scrollToItem(0)
+            viewModel.consumeReturnToForm()
+        }
+        if (state.searchFromFavorite) {
+            viewModel.consumeFavoriteSearch()
+            submitSearch()
+        }
+    }
+
+    val locationError = state.locationStatus?.takeUnless { it == "location_waiting" }
+    if (locationError != null) {
+        ActionSheet(
+            title = stringResource(errorStringRes(locationError)),
+            icon = Icons.Default.GpsOff,
+            onDismiss = viewModel::dismissLocationStatus,
+        ) {
+            ActionSheetGroup {
+                when (locationError) {
+                    "error_location_disabled" -> ActionSheetItem(
+                        title = stringResource(R.string.open_location_settings),
+                        icon = Icons.Default.SettingsGlyph,
+                        onClick = {
+                            viewModel.dismissLocationStatus()
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        },
+                    )
+                    "error_location_permission" -> ActionSheetItem(
+                        title = stringResource(R.string.open_app_location_settings),
+                        icon = Icons.Default.SettingsGlyph,
+                        onClick = {
+                            viewModel.dismissLocationStatus()
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                            )
+                        },
+                    )
+                    else -> ActionSheetItem(
+                        title = stringResource(R.string.wait_for_gps),
+                        icon = Icons.Default.MyLocation,
+                        onClick = { submitSearch() },
+                    )
+                }
+                state.gpsFallback?.let { fallback ->
+                    ActionSheetItem(
+                        title = stringResource(R.string.use_last_known_position),
+                        icon = Icons.Default.History,
+                        summary = stringResource(
+                            R.string.last_known_position_details,
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date(fallback.timestampMillis)),
+                            fallback.accuracyMeters,
+                        ),
+                        onClick = viewModel::searchWithLastKnownPosition,
+                    )
+                }
+            }
         }
     }
 
@@ -173,29 +234,29 @@ fun SearchScreen(
                         }
                     },
                 )
-                state.locationStatus?.let { status ->
+                if (state.locationStatus == "location_waiting") {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (status == "location_waiting") {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                stringResource(R.string.location_waiting),
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        } else {
-                            Text(
-                                stringResource(errorStringRes(status)),
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = viewModel::dismissLocationStatus) {
-                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cancel))
-                            }
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            stringResource(R.string.location_waiting),
+                            modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        )
+                        IconButton(onClick = viewModel::dismissLocationStatus) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cancel))
                         }
                     }
+                }
+                if (state.usingLastKnownPosition) {
+                    Text(
+                        stringResource(R.string.using_last_known_position),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
                 }
             }
         },
@@ -213,24 +274,20 @@ fun SearchScreen(
             item(key = "from_field") {
                 SearchLocationField(
                     value = state.fromQuery,
+                    usesGps = state.fromUsesGps,
                     onValueChange = viewModel::setFromQuery,
                     label = stringResource(R.string.from),
                     onFocusChanged = viewModel::onFromFocusChanged,
                     onUseCurrentLocation = {
                         dismissKeyboard()
-                        requestLocationThen { viewModel.useCurrentLocationForFrom() }
+                        viewModel.useCurrentLocationForFrom()
                     },
                     onImeDone = dismissKeyboard,
                     testTag = "search_from",
                     leadingTrailing = {
                         IconButton(onClick = {
                             dismissKeyboard()
-                            val from = state.from
-                            val to = state.to
-                            if (from != null && to != null) {
-                                viewModel.selectFrom(to)
-                                viewModel.selectTo(from)
-                            }
+                            viewModel.swapLocations()
                         }) {
                             Icon(Icons.Default.SwapVert, contentDescription = stringResource(R.string.swap_stations))
                         }
@@ -264,12 +321,13 @@ fun SearchScreen(
             item(key = "to_field") {
                 SearchLocationField(
                     value = state.toQuery,
+                    usesGps = state.toUsesGps,
                     onValueChange = viewModel::setToQuery,
                     label = stringResource(R.string.to),
                     onFocusChanged = viewModel::onToFocusChanged,
                     onUseCurrentLocation = {
                         dismissKeyboard()
-                        requestLocationThen { viewModel.useCurrentLocationForTo() }
+                        viewModel.useCurrentLocationForTo()
                     },
                     onImeDone = dismissKeyboard,
                     testTag = "search_to",
@@ -294,6 +352,7 @@ fun SearchScreen(
                     item(key = "via_field_$index") {
                         SearchLocationField(
                             value = via.query,
+                            usesGps = via.usesGps,
                             onValueChange = { viewModel.setViaQuery(index, it) },
                             label = via.stayMinutes?.let { stay ->
                                 stringResource(R.string.search_via_stop_with_stay, index + 1, stay)
@@ -301,7 +360,7 @@ fun SearchScreen(
                             onFocusChanged = { focused -> viewModel.onViaFocusChanged(index, focused) },
                             onUseCurrentLocation = {
                                 dismissKeyboard()
-                                requestLocationThen { viewModel.useCurrentLocationForVia(index) }
+                                viewModel.useCurrentLocationForVia(index)
                             },
                             onImeDone = dismissKeyboard,
                             testTag = "search_via_$index",
@@ -382,12 +441,9 @@ fun SearchScreen(
             }
             item(key = "search_button") {
                 Button(
-                    onClick = {
-                        dismissKeyboard()
-                        viewModel.search()
-                    },
+                    onClick = ::submitSearch,
                     modifier = Modifier.fillMaxWidth().testTag("search_button"),
-                    enabled = !state.isLoading,
+                    enabled = !state.isLoading && state.locationStatus != "location_waiting",
                 ) {
                     Icon(Icons.Default.Search, contentDescription = null)
                     Text(

@@ -52,8 +52,8 @@
     <string name="error_api_blocked">Die Deutsche Bahn hat die Live-Abfrage abgelehnt. Versuche es später erneut oder prüfe die Verbindung auf bahn.de.</string>
     <string name="error_network">Netzwerkfehler. Verbindung prüfen und erneut versuchen.</string>
     <string name="error_parse">Unerwartete Antwort von Deutsche Bahn. Bitte App aktualisieren, falls das anhält.</string>
-    <string name="error_location_permission">Standortberechtigung wird benötigt, um deine aktuelle Position zu verwenden.</string>
-    <string name="error_location_unavailable">Es konnte kein Standort ermittelt werden. Versuche es im Freien erneut oder gib eine Haltestelle ein.</string>
+    <string name="error_location_permission">Genauer Standort erforderlich</string>
+    <string name="error_location_unavailable">GPS-Standort unbekannt</string>
     <string name="ok">OK</string>
     <string name="remove">Entfernen</string>
     <string name="use_current_location">Aktuellen Standort verwenden</string>
@@ -281,13 +281,23 @@
     <string name="app_update_dialog_install">Installieren</string>
     <string name="app_update_dialog_later">Später</string>
     <string name="about_stop_data">Offline-Haltestellendaten © DB InfraGO (CC BY 4.0) und OpenStreetMap-Mitwirkende (ODbL 1.0).</string>
-    <string name="location_waiting">Standort wird ermittelt…</string>
-    <string name="error_location_disabled">Die Standortbestimmung ist ausgeschaltet. Schalte sie ein und versuche es erneut.</string>
+    <string name="location_waiting">Warte auf GPS-Standort…</string>
+    <string name="error_location_disabled">GPS ist ausgeschaltet</string>
     <string name="settings_favorites_on_startup">Favoriten beim Start öffnen</string>
     <string name="settings_map_provider">Externe Karten-App</string>
     <string name="favorite_set_destination">Als Ziel setzen</string>
     <string name="favorite_set_from">Als Start setzen</string>
     <string name="map_actions">Kartenoptionen</string>
-    <string name="navigate_here">Hierhin navigieren</string>
     <string name="error_no_map_handler">Der ausgewählte Kartenlink konnte nicht geöffnet werden.</string>
+    <string name="your_location">Dein Standort</string>
+    <string name="clear_current_location">GPS-Standort entfernen</string>
+    <string name="wait_for_gps">Auf GPS-Standort warten</string>
+    <string name="use_last_known_position">Letzten bekannten Standort verwenden</string>
+    <string name="last_known_position_details">%1$s · Geschätzte Genauigkeit ±%2$d m</string>
+    <string name="open_location_settings">Standorteinstellungen öffnen</string>
+    <string name="open_app_location_settings">Genauen Standort in den Einstellungen erlauben</string>
+    <string name="favorite_plan_trip">Fahrt in OpenBahn planen</string>
+    <string name="favorite_plan_trip_summary">Verbindungen ab deinem Standort suchen</string>
+    <string name="navigate_external">Navigation in externer Karten-App</string>
+    <string name="using_last_known_position">Letzter bekannter Standort wird verwendet</string>
 </resources>

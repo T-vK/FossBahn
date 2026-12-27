@@ -12,7 +12,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.ArrowOutward
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,9 +37,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import de.openbahn.model.Location
 import de.openbahn.navigator.R
+import de.openbahn.navigator.data.ExternalMapProvider
 import de.openbahn.navigator.data.FavoriteRoute
+import de.openbahn.navigator.data.UserPreferencesRepository
+import de.openbahn.navigator.ui.components.ActionSheet
+import de.openbahn.navigator.ui.components.ActionSheetGroup
+import de.openbahn.navigator.ui.components.ActionSheetItem
 import de.openbahn.navigator.ui.util.rememberOpenExternalMap
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +54,7 @@ fun FavoritesScreen(
     onSearchRoute: () -> Unit,
     onSetFrom: (Location) -> Unit,
     onSetDestination: (Location) -> Unit,
+    onPlanTrip: (Location) -> Unit,
     viewModel: FavoritesViewModel = koinViewModel(),
 ) {
     val routes by viewModel.routes.collectAsState()
@@ -55,29 +67,49 @@ fun FavoritesScreen(
         val lon = station.longitude
         val coordinates = if (lat != null && lon != null) lat to lon else null
         val openMap = rememberOpenExternalMap(station.name, station.id, coordinates)
-        AlertDialog(
-            onDismissRequest = { selectedStation = null },
-            title = { Text(station.name) },
-            text = {
-                Column {
-                    TextButton(onClick = {
+        val preferences: UserPreferencesRepository = koinInject()
+        val provider by preferences.externalMapProvider.collectAsState(ExternalMapProvider.GOOGLE_MAPS)
+        ActionSheet(station.name, Icons.Default.Place, { selectedStation = null }) {
+            ActionSheetGroup {
+                ActionSheetItem(
+                    title = stringResource(R.string.favorite_plan_trip),
+                    icon = Icons.Default.Route,
+                    summary = stringResource(R.string.favorite_plan_trip_summary),
+                    onClick = {
+                        selectedStation = null
+                        onPlanTrip(station)
+                    },
+                )
+                HorizontalDivider()
+                ActionSheetItem(
+                    title = stringResource(R.string.favorite_set_destination),
+                    icon = Icons.Default.Flag,
+                    onClick = {
                         selectedStation = null
                         onSetDestination(station)
-                    }) { Text(stringResource(R.string.favorite_set_destination)) }
-                    TextButton(onClick = {
+                    },
+                )
+                ActionSheetItem(
+                    title = stringResource(R.string.favorite_set_from),
+                    icon = Icons.Default.MyLocation,
+                    onClick = {
                         selectedStation = null
                         onSetFrom(station)
-                    }) { Text(stringResource(R.string.favorite_set_from)) }
-                    TextButton(onClick = {
+                    },
+                )
+            }
+            ActionSheetGroup {
+                ActionSheetItem(
+                    title = stringResource(R.string.navigate_external),
+                    icon = Icons.Default.ArrowOutward,
+                    summary = provider.displayName,
+                    onClick = {
                         openMap(true)
                         selectedStation = null
-                    }) { Text(stringResource(R.string.navigate_here)) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedStation = null }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
+                    },
+                )
+            }
+        }
     }
 
     Scaffold(

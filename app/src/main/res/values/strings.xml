@@ -52,8 +52,8 @@
     <string name="error_api_blocked">Deutsche Bahn denied the live request. Try again later or check this route on bahn.de.</string>
     <string name="error_network">Network error. Check your connection and try again.</string>
     <string name="error_parse">Received an unexpected response from Deutsche Bahn. Please update the app if this persists.</string>
-    <string name="error_location_permission">Location permission is required to use your current position.</string>
-    <string name="error_location_unavailable">No location fix was received. Try again outdoors or enter a stop manually.</string>
+    <string name="error_location_permission">Precise location is required</string>
+    <string name="error_location_unavailable">GPS position unknown</string>
     <string name="ok">OK</string>
     <string name="remove">Remove</string>
     <string name="use_current_location">Use current location</string>
@@ -281,13 +281,23 @@
     <string name="app_update_dialog_install">Install</string>
     <string name="app_update_dialog_later">Later</string>
     <string name="about_stop_data">Offline stop data © DB InfraGO (CC BY 4.0) and OpenStreetMap contributors (ODbL 1.0).</string>
-    <string name="location_waiting">Waiting for your location…</string>
-    <string name="error_location_disabled">Location is turned off. Turn it on and try again.</string>
+    <string name="location_waiting">Waiting for GPS location…</string>
+    <string name="error_location_disabled">GPS is turned off</string>
     <string name="settings_favorites_on_startup">Open Favorites on launch</string>
     <string name="settings_map_provider">External maps app</string>
     <string name="favorite_set_destination">Set as destination</string>
     <string name="favorite_set_from">Set as from</string>
     <string name="map_actions">Map options</string>
-    <string name="navigate_here">Navigate here</string>
     <string name="error_no_map_handler">Could not open the selected maps link.</string>
+    <string name="your_location">Your location</string>
+    <string name="clear_current_location">Clear GPS position</string>
+    <string name="wait_for_gps">Wait for GPS location</string>
+    <string name="use_last_known_position">Use last known position</string>
+    <string name="last_known_position_details">%1$s · Estimated accuracy ±%2$d m</string>
+    <string name="open_location_settings">Open location settings</string>
+    <string name="open_app_location_settings">Allow precise location in Settings</string>
+    <string name="favorite_plan_trip">Plan trip in OpenBahn</string>
+    <string name="favorite_plan_trip_summary">Find connections from your location</string>
+    <string name="navigate_external">Navigate in external maps</string>
+    <string name="using_last_known_position">Using last known position</string>
 </resources>
