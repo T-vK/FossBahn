@@ -757,6 +757,9 @@ class DbVendoClient(
 
         const val DEFAULT_BASE_URL = "https://int.bahn.de/web/api"
         const val MOBILE_BASE_URL = "https://app.services-bahn.de/mob"
+        private const val BAHN_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/155.0.0.0 Mobile Safari/537.36"
         private const val MOBILE_JOURNEY_CONTENT_TYPE =
             "application/x.db.vendo.mob.verbindungssuche.v9+json"
         private const val MOBILE_LOCATION_CONTENT_TYPE =
@@ -779,10 +782,9 @@ class DbVendoClient(
                     })
                 }
                 defaultRequest {
-                    // Keep defaults minimal. Origin/Referer are web-only and look wrong on
-                    // app.services-bahn.de; a long GitHub UA has also tripped Akamai on /orte.
+                    // Origin and Referer are set only on requests to the web API.
                     headers.append("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-                    headers.append("User-Agent", "OpenBahnNavigator/1.0 (FOSS)")
+                    headers.append("User-Agent", BAHN_USER_AGENT)
                 }
                 engine {
                     preconfigured = BahnOkHttp.createClient()
