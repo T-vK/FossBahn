@@ -51,6 +51,8 @@
     <string name="error_select_via_stop">Enter a station or address for each via stop, or leave the field blank.</string>
     <string name="error_search_failed">Connection search failed. Please try again.</string>
     <string name="error_api_blocked">Deutsche Bahn denied the live request. Try again later or check this route on bahn.de.</string>
+    <string name="search_open_bahn">Open search on bahn.de</string>
+    <string name="error_no_browser">No browser is available to open bahn.de.</string>
     <string name="error_network">Network error. Check your connection and try again.</string>
     <string name="error_parse">Received an unexpected response from Deutsche Bahn. Please update the app if this persists.</string>
     <string name="error_location_permission">Precise location is required</string>

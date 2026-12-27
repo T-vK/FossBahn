@@ -79,6 +79,9 @@ class DbVendoClient(
     @Volatile
     private var lastOptionalBoardDenial: Long? = null
 
+    @Volatile
+    private var lastRefreshDenial: Long? = null
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -371,11 +374,14 @@ class DbVendoClient(
 
     /** Reject OPS_BLOCKED JSON and HTML denial pages before attempting JSON decode. */
     private fun rejectBlockedApiBody(text: String, blockedMessage: String) {
-        if (text.contains("OPS_BLOCKED")) throw DbApiBlockedException(blockedMessage)
-        // e.g. "<HTML><HEAD>\n<TITLE>Access Denied..."
-        if (text.startsWith("<") || text.contains("<html", ignoreCase = true)) {
-            throw DbApiBlockedException(blockedMessage)
+        val category = when {
+            text.contains("OPS_BLOCKED") -> "OPS_BLOCKED"
+            text.startsWith("<") || text.contains("<html", ignoreCase = true) ->
+                if (text.contains("Access Denied", ignoreCase = true)) "Access Denied" else "HTML response"
+            else -> return
         }
+        OpenBahnDebugLog.w("DbVendo", "$blockedMessage: $category")
+        throw DbApiBlockedException("$blockedMessage: $category")
     }
 
     private fun mobileCorrelationId(): String =
@@ -432,13 +438,24 @@ class DbVendoClient(
     }
 
     suspend fun refreshJourney(refreshToken: String): Journey? {
+        val lastDenial = lastRefreshDenial
+        if (lastDenial != null && System.nanoTime() - lastDenial < LIVE_DATA_BACKOFF_NANOS) return null
+
         val body = buildJsonObject { put("ctxRecon", refreshToken); put("poly", true) }
-        val text = httpClient.post("$baseUrl/reiseloesung/verbindung") {
-            webBahnHeaders()
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }.bodyAsText()
-        if (text.contains("OPS_BLOCKED")) throw DbApiBlockedException("Journey refresh blocked")
+        val text = try {
+            readApiText(
+                httpClient.post("$baseUrl/reiseloesung/verbindung") {
+                    webBahnHeaders()
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                },
+                label = "Journey refresh",
+            )
+        } catch (e: DbApiBlockedException) {
+            lastRefreshDenial = System.nanoTime()
+            OpenBahnDebugLog.w("DbVendo", "Pausing journey refresh requests: ${e.message}")
+            throw e
+        }
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         return JourneyMapper.mapRefresh(root)
     }
@@ -451,6 +468,7 @@ class DbVendoClient(
         journeys: List<Journey>,
         from: Location? = null,
         to: Location? = null,
+        refreshJourneyDetails: Boolean = true,
     ): List<Journey> {
         if (journeys.isEmpty()) return journeys
         return coroutineScope {
@@ -459,7 +477,7 @@ class DbVendoClient(
             val arrivalCache = mutableMapOf<String, List<BoardEntry>>()
             journeys.map { journey ->
                 async {
-                    val afterRefresh = journey.refreshToken?.takeIf { it.isNotBlank() }?.let { token ->
+                    val afterRefresh = journey.refreshToken?.takeIf { refreshJourneyDetails && it.isNotBlank() }?.let { token ->
                         semaphore.withPermit {
                             runCatching { refreshJourney(token) }.getOrNull()
                         }
@@ -639,7 +657,7 @@ class DbVendoClient(
 
     private suspend fun optionalBoardEntries(fetch: suspend () -> List<BoardEntry>): List<BoardEntry> {
         val lastDenial = lastOptionalBoardDenial
-        if (lastDenial != null && System.nanoTime() - lastDenial < OPTIONAL_BOARD_BACKOFF_NANOS) {
+        if (lastDenial != null && System.nanoTime() - lastDenial < LIVE_DATA_BACKOFF_NANOS) {
             return emptyList()
         }
         return try {
@@ -735,7 +753,7 @@ class DbVendoClient(
     companion object {
         private const val MAX_CONCURRENT_JOURNEY_REFRESH = 4
         private const val BOARD_LOOKUP_MINUTES = 180
-        private val OPTIONAL_BOARD_BACKOFF_NANOS = TimeUnit.MINUTES.toNanos(2)
+        private val LIVE_DATA_BACKOFF_NANOS = TimeUnit.MINUTES.toNanos(2)
 
         const val DEFAULT_BASE_URL = "https://int.bahn.de/web/api"
         const val MOBILE_BASE_URL = "https://app.services-bahn.de/mob"

@@ -17,6 +17,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
@@ -69,6 +70,66 @@ class DbVendoJourneyIntegrationTest {
         assertEquals("Berlin Hbf", j.legs.first().destination.name)
         assertEquals("7", j.legs.first().origin.platform)
         assertEquals("ICE 701", j.legs.first().lineName)
+    }
+
+    @Test
+    fun deniedTimetableSearchReportsBlockAfterBothEndpoints() = runTest {
+        val hosts = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            hosts += request.url.host
+            if (request.url.host == "app.services-bahn.de") {
+                respond("""{"code":"OPS_BLOCKED"}""", HttpStatusCode(452, "Blocked"))
+            } else {
+                respond("""{"code":"OPS_BLOCKED"}""", HttpStatusCode.Forbidden)
+            }
+        })
+        try {
+            val client = DbVendoClient(httpClient = http)
+            val failure = runCatching { client.searchJourneys(hamburg, berlin) }.exceptionOrNull()
+            assertTrue(failure is DbApiBlockedException)
+            assertEquals(listOf("app.services-bahn.de", "int.bahn.de"), hosts)
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
+    fun journeyRefreshBacksOffAfterAnUpstreamDenial() = runTest {
+        var requests = 0
+        val http = HttpClient(MockEngine {
+            requests++
+            respond("""{"message":"Forbidden"}""", HttpStatusCode.Forbidden)
+        }) { install(ContentNegotiation) { json() } }
+        try {
+            val client = DbVendoClient(httpClient = http)
+            val failure = runCatching { client.refreshJourney("first") }.exceptionOrNull()
+            assertTrue(failure is DbApiBlockedException)
+            assertNull(client.refreshJourney("second"))
+            assertEquals(1, requests)
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
+    fun boardEnrichmentCanSkipAnAlreadyRefreshedJourney() = runTest {
+        var requests = 0
+        val http = HttpClient(MockEngine {
+            requests++
+            respond("{}", HttpStatusCode.OK)
+        }) { install(ContentNegotiation) { json() } }
+        try {
+            val client = DbVendoClient(httpClient = http)
+            val fixture = JourneyResponseParser.parse(journeyJson).journeys.single()
+            val journey = fixture.copy(legs = fixture.legs.map { it.copy(isWalking = true) }, refreshToken = "existing")
+            assertEquals(
+                listOf(journey),
+                client.enrichJourneysWithRealtime(listOf(journey), refreshJourneyDetails = false),
+            )
+            assertEquals(0, requests)
+        } finally {
+            http.close()
+        }
     }
 
     @Test

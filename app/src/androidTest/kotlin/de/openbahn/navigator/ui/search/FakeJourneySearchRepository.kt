@@ -10,6 +10,7 @@ import de.openbahn.model.RatedJourney
 import de.openbahn.model.StopEvent
 import de.openbahn.model.TransferPrediction
 import de.openbahn.api.JourneyRatingOptions
+import de.openbahn.api.DbApiBlockedException
 import de.openbahn.navigator.domain.JourneySearchRepository
 import java.time.LocalDateTime
 
@@ -39,11 +40,16 @@ class FakeJourneySearchRepository : JourneySearchRepository {
         options: JourneySearchOptions,
         whenTime: LocalDateTime,
         pagingReference: String?,
-    ): JourneySearchResult = JourneySearchResult(
-        journeys = listOf(sampleJourney),
-        pagingEarlier = if (pagingReference == null) "earlier-fake" else null,
-        pagingLater = if (pagingReference == null) "later-fake" else null,
-    )
+    ): JourneySearchResult {
+        if (from.evaNumber == "8000199" && to.evaNumber == hamburg.evaNumber) {
+            throw DbApiBlockedException("Test timetable denial")
+        }
+        return JourneySearchResult(
+            journeys = listOf(sampleJourney),
+            pagingEarlier = if (pagingReference == null) "earlier-fake" else null,
+            pagingLater = if (pagingReference == null) "later-fake" else null,
+        )
+    }
 
     override suspend fun fetchTripRoute(journeyId: String): List<StopEvent> = emptyList()
 

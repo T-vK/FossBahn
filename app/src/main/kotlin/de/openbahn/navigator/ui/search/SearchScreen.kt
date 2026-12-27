@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.GpsOff
@@ -27,10 +28,12 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Settings as SettingsGlyph
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
@@ -77,6 +80,7 @@ import de.openbahn.navigator.ui.components.ErrorBanner
 import de.openbahn.navigator.ui.components.JourneyCard
 import de.openbahn.navigator.ui.components.LoadingIndicator
 import de.openbahn.navigator.data.stableKey
+import de.openbahn.navigator.ui.util.bahnSearchUri
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import java.text.DateFormat
@@ -476,7 +480,27 @@ fun SearchScreen(
             }
             state.error?.let { key ->
                 item(key = "error") {
-                    ErrorBanner(stringResource(errorStringRes(key)))
+                    Column {
+                        ErrorBanner(stringResource(errorStringRes(key)))
+                        if (key == "error_api_blocked") {
+                            OutlinedButton(
+                                onClick = {
+                                    val uri = bahnSearchUri(
+                                        state.from, state.to, state.departureTime, state.options.arrivalSearch,
+                                    )
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(context, R.string.error_no_browser, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("search_open_bahn"),
+                            ) {
+                                Icon(Icons.Default.OpenInBrowser, contentDescription = null)
+                                Text(stringResource(R.string.search_open_bahn), modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                    }
                 }
             }
             state.info?.let { key ->

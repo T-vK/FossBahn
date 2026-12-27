@@ -51,6 +51,8 @@
     <string name="error_select_via_stop">Gib für jeden Zwischenhalt eine Haltestelle oder Adresse ein oder lass das Feld leer.</string>
     <string name="error_search_failed">Die Verbindungssuche ist fehlgeschlagen. Bitte erneut versuchen.</string>
     <string name="error_api_blocked">Die Deutsche Bahn hat die Live-Abfrage abgelehnt. Versuche es später erneut oder prüfe die Verbindung auf bahn.de.</string>
+    <string name="search_open_bahn">Suche auf bahn.de öffnen</string>
+    <string name="error_no_browser">Kein Browser zum Öffnen von bahn.de verfügbar.</string>
     <string name="error_network">Netzwerkfehler. Verbindung prüfen und erneut versuchen.</string>
     <string name="error_parse">Unerwartete Antwort von Deutsche Bahn. Bitte App aktualisieren, falls das anhält.</string>
     <string name="error_location_permission">Genauer Standort erforderlich</string>

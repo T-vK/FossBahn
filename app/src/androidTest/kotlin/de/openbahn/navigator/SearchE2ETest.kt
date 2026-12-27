@@ -65,6 +65,19 @@ class SearchE2ETest {
     }
 
     @Test
+    fun blockedTimetableSearchOffersBahnWebsite() {
+        composeRule.onNodeWithTag("search_from").performTextInput("Kiel Hbf")
+        waitForTag("location_suggestion_8000199")
+        composeRule.onNodeWithTag("location_suggestion_8000199").performClick()
+        composeRule.onNodeWithTag("search_to").performTextInput("Hamburg Hbf")
+        waitForTag("location_suggestion_8002549")
+        composeRule.onNodeWithTag("location_suggestion_8002549").performClick()
+        composeRule.onNodeWithTag("search_button").performClick()
+        waitForTag("search_open_bahn")
+        composeRule.onNodeWithTag("search_open_bahn").assertIsDisplayed()
+    }
+
+    @Test
     fun app_launchesWithCorrectPackage() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assert(context.packageName.startsWith("de.openbahn.navigator"))

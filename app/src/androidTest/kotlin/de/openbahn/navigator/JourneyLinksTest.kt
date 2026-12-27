@@ -4,8 +4,10 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import de.openbahn.model.Journey
 import de.openbahn.model.Leg
+import de.openbahn.model.Location
 import de.openbahn.model.StopEvent
 import de.openbahn.navigator.data.ExternalMapProvider
+import de.openbahn.navigator.ui.util.bahnSearchUri
 import de.openbahn.navigator.ui.util.externalMapUri
 import de.openbahn.navigator.ui.util.journeyBookingUri
 import org.junit.Assert.assertEquals
@@ -13,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDateTime
 
 @RunWith(AndroidJUnit4::class)
 class JourneyLinksTest {
@@ -42,6 +45,21 @@ class JourneyLinksTest {
         assertEquals("A=1@L=8002549@", timetable.getQueryParameter("soid"))
         assertEquals("A=1@L=692764@", timetable.getQueryParameter("zoid"))
         assertEquals(departure, timetable.getQueryParameter("hd"))
+    }
+
+    @Test
+    fun blockedSearchBrowserLinkKeepsRouteTimeAndDirection() {
+        val from = Location(id = "8000199", name = "Kiel Hbf")
+        val to = Location(id = "8002549", name = "Hamburg Hbf")
+        val whenTime = LocalDateTime.of(2026, 12, 27, 12, 33)
+        val link = bahnSearchUri(from, to, whenTime, arrivalSearch = true)
+        val timetable = Uri.parse("https://www.bahn.de/?${link.encodedFragment}")
+
+        assertEquals("www.bahn.de", link.host)
+        assertEquals("A=1@L=8000199@", timetable.getQueryParameter("soid"))
+        assertEquals("A=1@L=8002549@", timetable.getQueryParameter("zoid"))
+        assertEquals("2026-12-27T12:33:00", timetable.getQueryParameter("hd"))
+        assertEquals("A", timetable.getQueryParameter("hza"))
     }
 
     @Test

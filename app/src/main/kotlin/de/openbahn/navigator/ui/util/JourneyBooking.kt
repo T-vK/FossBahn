@@ -4,8 +4,10 @@ import android.net.Uri
 import de.openbahn.api.haltIdForJourney
 import de.openbahn.api.locationTypeFromHaltId
 import de.openbahn.model.Journey
+import de.openbahn.model.Location
 import de.openbahn.model.LocationType
 import de.openbahn.model.StopEvent
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private const val MAX_BOOKING_URL_LENGTH = 1800
@@ -29,18 +31,41 @@ internal fun journeyTimetableUri(journey: Journey): Uri? {
     val departure = parseJourneyDateTime(from.scheduledTime)
         ?: parseJourneyDateTime(journey.departure)
         ?: return null
+    return timetableUri(
+        from.name, from.timetableHaltId(), to.name, to.timetableHaltId(), departure, arrivalSearch = false,
+    )
+}
+
+internal fun bahnSearchUri(
+    from: Location?,
+    to: Location?,
+    whenTime: LocalDateTime,
+    arrivalSearch: Boolean,
+): Uri {
+    if (from == null || to == null) return Uri.parse("https://www.bahn.de/")
+    return timetableUri(from.name, from.haltIdForJourney(), to.name, to.haltIdForJourney(), whenTime, arrivalSearch)
+}
+
+private fun timetableUri(
+    fromName: String,
+    fromId: String,
+    toName: String,
+    toId: String,
+    whenTime: LocalDateTime,
+    arrivalSearch: Boolean,
+): Uri {
     val parameters = Uri.Builder()
         .appendQueryParameter("sts", "true")
-        .appendQueryParameter("so", from.name)
-        .appendQueryParameter("zo", to.name)
-        .appendQueryParameter("soid", from.timetableHaltId())
-        .appendQueryParameter("zoid", to.timetableHaltId())
-        .appendQueryParameter("sot", from.timetableLocationType())
-        .appendQueryParameter("zot", to.timetableLocationType())
+        .appendQueryParameter("so", fromName)
+        .appendQueryParameter("zo", toName)
+        .appendQueryParameter("soid", fromId)
+        .appendQueryParameter("zoid", toId)
+        .appendQueryParameter("sot", timetableLocationType(fromId))
+        .appendQueryParameter("zot", timetableLocationType(toId))
         .appendQueryParameter("kl", "2")
         .appendQueryParameter("r", "13:16:KLASSENLOS:1")
-        .appendQueryParameter("hd", departure.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
-        .appendQueryParameter("hza", "D")
+        .appendQueryParameter("hd", whenTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
+        .appendQueryParameter("hza", if (arrivalSearch) "A" else "D")
         .appendQueryParameter("ar", "false")
         .appendQueryParameter("s", "true")
         .appendQueryParameter("d", "false")
@@ -57,8 +82,8 @@ internal fun journeyTimetableUri(journey: Journey): Uri? {
 private fun StopEvent.timetableHaltId(): String =
     id?.let { haltIdForJourney(locationId = it, label = name) } ?: "O=$name"
 
-private fun StopEvent.timetableLocationType(): String = when {
-    id?.startsWith("A=4@") == true -> "PO"
+private fun timetableLocationType(id: String): String = when {
+    id.startsWith("A=4@") -> "PO"
     locationTypeFromHaltId(id) == LocationType.ADDRESS -> "ADR"
     else -> "ST"
 }

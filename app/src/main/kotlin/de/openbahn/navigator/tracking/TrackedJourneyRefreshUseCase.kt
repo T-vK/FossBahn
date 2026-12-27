@@ -133,8 +133,9 @@ class TrackedJourneyRefreshUseCase(
             )
             return afterRefresh
         }
-        return client.enrichJourneysWithRealtime(listOf(afterRefresh), from, to).firstOrNull()
-            ?: afterRefresh
+        return client.enrichJourneysWithRealtime(
+            listOf(afterRefresh), from, to, refreshJourneyDetails = false,
+        ).firstOrNull() ?: afterRefresh
     }
 
     private data class RefreshEntityResult(
