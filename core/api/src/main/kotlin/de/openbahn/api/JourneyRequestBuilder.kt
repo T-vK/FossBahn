@@ -35,7 +35,7 @@ fun haltIdForJourney(
     val inferredType = locationTypeFromHaltId(locationId) ?: type
     // Addresses / POIs must keep coordinate lids (A=2 / A=4). Never snap them to a nearby stop EVA.
     if (inferredType == LocationType.ADDRESS) {
-        // Via stops only store the lid; keep a complete A=2/A=4 id instead of stuffing it into @O=.
+        // A coordinate halt ID from an earlier conversion already contains its label and type.
         if (label == null && latitude == null && longitude == null &&
             (locationId.startsWith("A=2@") || locationId.startsWith("A=4@"))
         ) {
@@ -97,7 +97,7 @@ private const val COORD_SCALE = 1_000_000.0
 private fun encodeHaltName(name: String): String =
     name.replace('@', ' ').replace(' ', '+')
 
-private fun nameFromHaltId(haltId: String): String? =
+internal fun nameFromHaltId(haltId: String): String? =
     Regex("""@O=([^@]+)@""").find(haltId)?.groupValues?.getOrNull(1)?.replace('+', ' ')
 
 private val EVA_IN_HALT_ID = Regex("""@L=(\d+)@""")
