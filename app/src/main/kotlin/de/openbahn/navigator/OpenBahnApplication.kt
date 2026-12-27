@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import de.openbahn.api.BahnTls
 import de.openbahn.api.debug.OpenBahnDebugLog
+import de.openbahn.navigator.data.StationIndex
 import de.openbahn.navigator.data.UserPreferencesRepository
 import de.openbahn.navigator.di.appModule
 import de.openbahn.navigator.locale.AppLocaleManager
@@ -55,6 +56,7 @@ class OpenBahnApplication : Application() {
                     OpenBahnDebugLog.w("App", "restoreOnLaunch failed: ${e.message}")
                 }
         }
+        applicationScope.launch { getKoin().get<StationIndex>().preload() }
         getKoin().get<AppUpdateMonitor>().start(applicationScope)
     }
 

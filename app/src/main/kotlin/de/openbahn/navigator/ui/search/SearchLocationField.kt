@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,14 +35,16 @@ fun SearchLocationField(
     onUseCurrentLocation: () -> Unit,
     modifier: Modifier = Modifier,
     testTag: String? = null,
+    usesGps: Boolean = false,
     leadingTrailing: (@Composable () -> Unit)? = null,
     onImeDone: (() -> Unit)? = null,
 ) {
-    var fieldValue by remember { mutableStateOf(TextFieldValue(value)) }
+    val displayValue = if (usesGps) stringResource(R.string.your_location) else value
+    var fieldValue by remember { mutableStateOf(TextFieldValue(displayValue)) }
 
-    LaunchedEffect(value) {
-        if (value != fieldValue.text) {
-            fieldValue = fieldValue.copy(text = value, selection = TextRange(value.length))
+    LaunchedEffect(displayValue) {
+        if (displayValue != fieldValue.text) {
+            fieldValue = fieldValue.copy(text = displayValue, selection = TextRange(displayValue.length))
         }
     }
 
@@ -52,6 +55,7 @@ fun SearchLocationField(
             onValueChange(updated.text)
         },
         label = { Text(label) },
+        readOnly = usesGps,
         modifier = modifier
             .fillMaxWidth()
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
@@ -73,8 +77,10 @@ fun SearchLocationField(
                 leadingTrailing?.invoke()
                 IconButton(onClick = onUseCurrentLocation) {
                     Icon(
-                        Icons.Outlined.MyLocation,
-                        contentDescription = stringResource(R.string.use_current_location),
+                        if (usesGps) Icons.Default.Close else Icons.Outlined.MyLocation,
+                        contentDescription = stringResource(
+                            if (usesGps) R.string.clear_current_location else R.string.use_current_location,
+                        ),
                     )
                 }
             }

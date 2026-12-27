@@ -45,6 +45,8 @@ fun SettingsScreen(
     onOpenClaims: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
+    val favoritesOnStartup by viewModel.favoritesOnStartup.collectAsState()
+    val externalMapProvider by viewModel.externalMapProvider.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
     val onTimeTolerance by viewModel.onTimeTolerance.collectAsState()
     val deutschlandTicketOnly by viewModel.deutschlandTicketConnectionsOnly.collectAsState()
@@ -57,6 +59,10 @@ fun SettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     val categories = buildSettingsCategories(
+        favoritesOnStartup = favoritesOnStartup,
+        onFavoritesOnStartupChange = viewModel::setFavoritesOnStartup,
+        externalMapProvider = externalMapProvider,
+        onExternalMapProviderChange = viewModel::setExternalMapProvider,
         appLanguage = appLanguage,
         onAppLanguageSelect = { language ->
             if (language == appLanguage) return@buildSettingsCategories

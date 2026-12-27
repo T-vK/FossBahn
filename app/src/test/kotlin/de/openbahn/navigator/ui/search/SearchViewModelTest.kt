@@ -19,6 +19,7 @@ import de.openbahn.navigator.data.UserPreferencesRepository
 import android.app.Application
 import de.openbahn.navigator.domain.JourneySearchRepository
 import de.openbahn.navigator.location.DeviceLocationProvider
+import de.openbahn.navigator.location.LastKnownGpsPosition
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -29,10 +30,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -514,6 +517,75 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun currentLocation_waitsOnSearchAndRequiresConsentForLastKnownFix() = runTest(dispatcher) {
+        val fix = CompletableDeferred<Location?>()
+        val previous = Location(id = "gps", name = "53.55, 10.00")
+        every { deviceLocation.hasPrecisePermission() } returns true
+        every { deviceLocation.isGpsEnabled() } returns true
+        every { deviceLocation.lastKnownGpsPosition() } returns LastKnownGpsPosition(previous, 0, 40)
+        coEvery { deviceLocation.findFreshGpsFix() } coAnswers { fix.await() }
+        val viewModel = createViewModel()
+
+        viewModel.useCurrentLocationForFrom()
+        viewModel.selectTo(munich)
+        runCurrent()
+        assertTrue(viewModel.state.value.fromUsesGps)
+        coVerify(exactly = 0) { deviceLocation.findFreshGpsFix() }
+
+        viewModel.search()
+        runCurrent()
+        assertEquals("location_waiting", viewModel.state.value.locationStatus)
+        fix.complete(null)
+        advanceUntilIdle()
+        assertEquals("error_location_unavailable", viewModel.state.value.locationStatus)
+        assertEquals(previous, viewModel.state.value.gpsFallback?.location)
+        coVerify(exactly = 0) { searchRepository.searchJourneys(any(), any(), any(), any(), any()) }
+
+        viewModel.searchWithLastKnownPosition()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.usingLastKnownPosition)
+        coVerify(exactly = 1) { searchRepository.searchJourneys(previous, munich, any(), any(), any()) }
+    }
+
+    @Test
+    fun searchingAgainChecksGpsEvenAfterASuccessfulFix() = runTest(dispatcher) {
+        val first = Location(id = "first-fix", name = "53.55, 10.00")
+        val second = Location(id = "second-fix", name = "53.56, 10.01")
+        every { deviceLocation.hasPrecisePermission() } returns true
+        every { deviceLocation.isGpsEnabled() } returns true
+        coEvery { deviceLocation.findFreshGpsFix() } returnsMany listOf(first, second)
+        val viewModel = createViewModel()
+        viewModel.planTripToFavorite(munich)
+        assertTrue(viewModel.state.value.returnToForm)
+        assertTrue(viewModel.state.value.searchFromFavorite)
+        assertTrue(viewModel.state.value.fromUsesGps)
+
+        viewModel.search()
+        advanceUntilIdle()
+        viewModel.search()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { searchRepository.searchJourneys(first, munich, any(), any(), any()) }
+        coVerify(exactly = 1) { searchRepository.searchJourneys(second, munich, any(), any(), any()) }
+        assertEquals(second, viewModel.state.value.from)
+    }
+
+    @Test
+    fun nowCanBeReselectedAfterChoosingAFixedTime() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        val date = LocalDateTime.of(2040, 1, 1, 12, 0)
+        viewModel.setDepartureTime(date)
+        viewModel.refreshNowTime()
+        assertEquals(date, viewModel.state.value.departureTime)
+        assertFalse(viewModel.state.value.useNow)
+
+        viewModel.selectNow()
+        assertTrue(viewModel.state.value.useNow)
+        assertEquals(0, viewModel.state.value.departureTime.second)
+        assertTrue(viewModel.state.value.departureTime.isBefore(date))
+    }
+
+    @Test
     fun search_withoutStations_showsError() = runTest(dispatcher) {
         coEvery { searchRepository.searchLocations(any(), any()) } returns emptyList()
         val viewModel = createViewModel()
@@ -578,7 +650,7 @@ class SearchViewModelTest {
         viewModel.toggleViaStopsEditor()
         viewModel.setViaQuery(0, "Reeperbahn 1, Hamburg")
         viewModel.search()
-        advanceUntilIdle()
+        viewModel.state.first { it.hasSearched && !it.isLoading }
 
         assertNull(viewModel.state.value.error)
         assertTrue(optionsSlot.isCaptured)
@@ -598,10 +670,63 @@ class SearchViewModelTest {
         viewModel.toggleViaStopsEditor()
         viewModel.setViaQuery(0, "Nowhere Street 1")
         viewModel.search()
+        viewModel.state.first { it.hasSearched && !it.isLoading }
+
+        assertEquals("error_select_via_stop", viewModel.state.value.error)
+        coVerify(exactly = 0) { searchRepository.searchJourneys(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun search_rejectsOneCharacterViaButIgnoresBlankVia() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        viewModel.selectFrom(berlin)
+        viewModel.selectTo(munich)
+        viewModel.toggleViaStopsEditor()
+        viewModel.setViaQuery(0, "x")
+        viewModel.toggleViaStopsEditor()
+        viewModel.search()
         advanceUntilIdle()
 
-        assertEquals("error_select_stations", viewModel.state.value.error)
+        assertEquals("error_select_via_stop", viewModel.state.value.error)
+        assertTrue(viewModel.state.value.showViaStopsEditor)
         coVerify(exactly = 0) { searchRepository.searchJourneys(any(), any(), any(), any(), any()) }
+
+        viewModel.setViaQuery(0, " ")
+        viewModel.search()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.error)
+        coVerify(exactly = 1) {
+            searchRepository.searchJourneys(berlin, munich, match { it.viaStops.isEmpty() }, any(), null)
+        }
+    }
+
+    @Test
+    fun search_resolvesViaUsingCurrentGpsFix() = runTest(dispatcher) {
+        val gps = Location(
+            id = haltIdForCoordinates(53.55, 10.0, "GPS"),
+            name = "GPS",
+            type = LocationType.ADDRESS,
+        )
+        every { deviceLocation.hasPrecisePermission() } returns true
+        every { deviceLocation.isGpsEnabled() } returns true
+        coEvery { deviceLocation.findFreshGpsFix() } returns gps
+
+        val viewModel = createViewModel()
+        viewModel.selectFrom(berlin)
+        viewModel.selectTo(munich)
+        viewModel.toggleViaStopsEditor()
+        viewModel.useCurrentLocationForVia(0)
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.error)
+        assertEquals(gps, viewModel.state.value.viaStops.single().location)
+        coVerify(exactly = 1) {
+            searchRepository.searchJourneys(
+                berlin, munich, match { it.viaStops.singleOrNull()?.locationId == gps.id }, any(), null,
+            )
+        }
+        coVerify(exactly = 0) { locationHistory.recordUsed(gps) }
     }
 
     @Test

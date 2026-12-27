@@ -8,9 +8,10 @@ import java.time.LocalDateTime
 class JourneySearchTimeTest {
     @Test
     fun forApiRequest_bumpsPastDepartureToFuture() {
-        val past = JourneySearchTime.nowBerlin().minusSeconds(30)
-        val api = JourneySearchTime.forApiRequest(past)
-        assertTrue(api.isAfter(JourneySearchTime.nowBerlin()))
+        val before = JourneySearchTime.nowBerlin()
+        val api = JourneySearchTime.forApiRequest(before.minusSeconds(30))
+        assertTrue(api.isAfter(before))
+        assertTrue(!api.isAfter(JourneySearchTime.nowBerlin().plusSeconds(1)))
     }
 
     @Test

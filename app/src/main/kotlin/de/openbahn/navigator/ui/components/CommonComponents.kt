@@ -53,7 +53,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import de.openbahn.model.BoardEntry
 import de.openbahn.model.Journey
@@ -75,8 +80,8 @@ import de.openbahn.navigator.R
 import de.openbahn.navigator.domain.JourneySearchRepository
 import org.koin.compose.koinInject
 import de.openbahn.navigator.ui.util.CopyJourneyIconButton
-import de.openbahn.navigator.ui.util.NavigateToStopIconButton
 import de.openbahn.navigator.ui.util.ShareJourneyIconButton
+import de.openbahn.navigator.ui.util.StopMapActionsSheet
 import de.openbahn.navigator.ui.search.transferStationLocation
 import de.openbahn.navigator.ui.util.formatDurationMinutes
 import de.openbahn.navigator.ui.util.formatJourneyClock
@@ -120,6 +125,8 @@ fun JourneyCard(
     modifier: Modifier = Modifier,
 ) {
     var detailsExpanded by remember(journey.id) { mutableStateOf(expanded) }
+    var mapStop by remember(journey.id) { mutableStateOf<StopEvent?>(null) }
+    mapStop?.let { StopMapActionsSheet(it, { mapStop = null }) }
     val context = LocalContext.current
     val bookingUri = remember(journey.id, journey.refreshToken) { journeyBookingUri(journey) }
 
@@ -167,10 +174,23 @@ fun JourneyCard(
                     )
                 }
             }
-            Text(
-                "${journey.legs.firstOrNull()?.origin?.name} → ${journey.legs.lastOrNull()?.destination?.name}",
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            val first = journey.legs.firstOrNull()
+            val last = journey.legs.lastOrNull()
+            if (first != null && last != null) {
+                val linkStyle = TextLinkStyles(style = SpanStyle(color = MaterialTheme.colorScheme.primary))
+                Text(
+                    text = buildAnnotatedString {
+                        withLink(LinkAnnotation.Clickable("origin", linkStyle) { mapStop = first.origin }) {
+                            append(first.origin.name)
+                        }
+                        append(" → ")
+                        withLink(LinkAnnotation.Clickable("destination", linkStyle) { mapStop = last.destination }) {
+                            append(last.destination.name)
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
             val departurePlatform = journey.legs
                 .firstOrNull { !it.isWalking }?.origin?.platform
                 ?: journey.legs.firstOrNull()?.origin?.platform

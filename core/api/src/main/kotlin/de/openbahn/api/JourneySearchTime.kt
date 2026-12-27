@@ -14,7 +14,7 @@ object JourneySearchTime {
      * Normalizes the wall-clock time sent to bahn.de (drops sub-second precision).
      *
      * For departure searches, bahn.de often returns `{}` for times in the past (even by
-     * seconds), so a past departure is bumped to the soonest future minute. Arrival searches
+     * seconds), so a past departure is bumped one second into the future. Arrival searches
      * must keep the requested time verbatim: bumping it to "now" would turn an "arrive by T"
      * query into "arrive by now", returning connections that all arrive far too early.
      */
@@ -23,7 +23,7 @@ object JourneySearchTime {
         if (arrivalSearch) return normalized
         val now = nowBerlin()
         return if (!normalized.isAfter(now)) {
-            now.plusMinutes(1)
+            now.plusSeconds(1)
         } else {
             normalized
         }

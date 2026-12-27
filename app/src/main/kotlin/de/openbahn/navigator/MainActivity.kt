@@ -49,11 +49,14 @@ import de.openbahn.navigator.ui.tracking.TrackingScreen
 import de.openbahn.navigator.ui.tracking.TrackingViewModel
 import de.openbahn.navigator.ui.update.AppUpdateDialog
 import de.openbahn.navigator.update.AppUpdateCoordinator
+import de.openbahn.navigator.data.UserPreferencesRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.koinViewModel
 
 class MainActivity : AppCompatActivity() {
+    private val userPreferences: UserPreferencesRepository by inject()
     private val appUpdateCoordinator: AppUpdateCoordinator by inject()
     private val pendingOpenTrackedJourneyId = mutableStateOf<String?>(null)
 
@@ -61,6 +64,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingOpenTrackedJourneyId.value = consumeTrackedJourneyId(intent)
+        val openFavoritesOnStartup = savedInstanceState == null && pendingOpenTrackedJourneyId.value == null
         setContent {
             OpenBahnTheme {
                 val navController = rememberNavController()
@@ -81,6 +85,15 @@ class MainActivity : AppCompatActivity() {
                     scope.launch {
                         drawerState.close()
                         navController.navigate(route)
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    if (openFavoritesOnStartup && userPreferences.favoritesOnStartup.first() &&
+                        pendingOpenTrackedJourneyId.value == null &&
+                        navController.currentDestination?.route == Routes.SEARCH
+                    ) {
+                        navController.navigate(Routes.FAVORITES) { launchSingleTop = true }
                     }
                 }
 
@@ -181,6 +194,18 @@ class MainActivity : AppCompatActivity() {
                                 FavoritesScreen(
                                     onBack = { navController.popBackStack() },
                                     onSearchRoute = { navController.popBackStack() },
+                                    onSetFrom = {
+                                        searchViewModel.selectFavoriteStation(it, asOrigin = true)
+                                        navController.popBackStack()
+                                    },
+                                    onSetDestination = {
+                                        searchViewModel.selectFavoriteStation(it, asOrigin = false)
+                                        navController.popBackStack()
+                                    },
+                                    onPlanTrip = {
+                                        searchViewModel.planTripToFavorite(it)
+                                        navController.popBackStack()
+                                    },
                                 )
                             }
                             composable(Routes.TICKETS) {
