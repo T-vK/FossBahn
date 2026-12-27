@@ -4,81 +4,58 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
-import android.os.Build
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import de.openbahn.api.haltIdForCoordinates
 import de.openbahn.model.Location
 import de.openbahn.model.LocationType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
+import java.util.Locale
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 
-data class ResolvedDeviceLocation(
-    /** Shown in the search field (street address or coordinates). */
-    val displayLabel: String,
-    /** Used for journey search (GPS coordinates as bahn halt id). */
-    val searchLocation: Location,
-)
+class DeviceLocationProvider(private val context: Context) {
+    private val manager get() = context.getSystemService(LocationManager::class.java)
 
-class DeviceLocationProvider(
-    private val context: Context,
-) {
-    suspend fun resolveCurrentLocation(@Suppress("UNUSED_PARAMETER") locale: String): ResolvedDeviceLocation? {
-        val coords = readCurrentCoordinates() ?: return null
-        val (lat, lon) = coords
-        val displayLabel = reverseGeocodeDisplayLabel(lat, lon) ?: formatCoordinates(lat, lon)
-        val searchLocation = Location(
-            id = haltIdForCoordinates(lat, lon, displayLabel, typeCode = 2),
-            name = displayLabel,
-            type = LocationType.ADDRESS,
-            latitude = lat,
-            longitude = lon,
-        )
-        return ResolvedDeviceLocation(displayLabel = displayLabel, searchLocation = searchLocation)
-    }
+    fun isLocationEnabled(): Boolean = LocationManagerCompat.isLocationEnabled(manager)
 
-    /** @deprecated Use [resolveCurrentLocation]; kept for callers not yet migrated. */
-    suspend fun resolveCurrentStation(locale: String): Location? =
-        resolveCurrentLocation(locale)?.searchLocation
-
-    private fun readCurrentCoordinates(): Pair<Double, Double>? {
-        if (!hasLocationPermission()) return null
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        val location = providers.firstNotNullOfOrNull { provider ->
-            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-        } ?: return null
-        return location.latitude to location.longitude
-    }
-
-    private suspend fun reverseGeocodeDisplayLabel(latitude: Double, longitude: Double): String? =
-        withContext(Dispatchers.IO) {
-            try {
-                val geocoder = android.location.Geocoder(context)
-                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine { cont ->
-                        geocoder.getFromLocation(latitude, longitude, 1) { list ->
-                            cont.resume(list)
-                        }
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    geocoder.getFromLocation(latitude, longitude, 1)
+    suspend fun resolveCurrentLocation(): Location? {
+        if (!hasLocationPermission() || !isLocationEnabled()) return null
+        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+            .filter { manager.isProviderEnabled(it) }
+        val fixes = Channel<android.location.Location?>(providers.size)
+        val requests = providers.map { provider ->
+            CancellationSignal().also { signal ->
+                try {
+                    LocationManagerCompat.getCurrentLocation(
+                        manager, provider, signal, ContextCompat.getMainExecutor(context),
+                    ) { fixes.trySend(it) }
+                } catch (_: IllegalArgumentException) {
+                    fixes.trySend(null)
+                } catch (_: SecurityException) {
+                    fixes.trySend(null)
                 }
-                val address = addresses?.firstOrNull() ?: return@withContext null
-                address.getAddressLine(0)?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(
-                        listOfNotNull(address.thoroughfare, address.subThoroughfare).joinToString(" ").takeIf { it.isNotBlank() },
-                        address.locality,
-                    ).joinToString(", ").takeIf { it.isNotBlank() }
-            } catch (_: Exception) {
-                null
             }
         }
+        val fix = try {
+            withTimeoutOrNull(15_000) {
+                repeat(requests.size) { fixes.receive()?.let { return@withTimeoutOrNull it } }
+                null
+            }
+        } finally {
+            requests.forEach { it.cancel() }
+            fixes.cancel()
+        } ?: return null
 
-    private fun formatCoordinates(latitude: Double, longitude: Double): String =
-        "%.5f, %.5f".format(latitude, longitude)
+        val label = String.format(Locale.ROOT, "%.5f, %.5f", fix.latitude, fix.longitude)
+        return Location(
+            id = haltIdForCoordinates(fix.latitude, fix.longitude, label),
+            name = label,
+            type = LocationType.ADDRESS,
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+        )
+    }
 
     fun hasLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)

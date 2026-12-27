@@ -1,6 +1,7 @@
 package de.openbahn.navigator
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,6 +54,14 @@ class SearchE2ETest {
         }
         composeRule.onNodeWithTag("journey_card").assertIsDisplayed()
         composeRule.onNodeWithTag("search_results").assertIsDisplayed()
+    }
+
+    @Test
+    fun busStopOutsideRailDirectory_canBeSelected() {
+        composeRule.onNodeWithTag("search_from").performTextInput("Spielplatz Am Graben")
+        waitForTag("location_suggestion_100005")
+        composeRule.onNodeWithTag("location_suggestion_100005").performClick()
+        composeRule.onNodeWithTag("search_from").assertTextContains("Spielplatz Am Graben, Kolbermoor")
     }
 
     @Test

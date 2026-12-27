@@ -49,11 +49,11 @@
     <string name="swap_stations">Swap stations</string>
     <string name="error_select_stations">Please pick a station from the suggestions for both origin and destination.</string>
     <string name="error_search_failed">Connection search failed. Please try again.</string>
-    <string name="error_api_blocked">Deutsche Bahn blocked this request. Try again later or use another network.</string>
+    <string name="error_api_blocked">Deutsche Bahn denied the live request. Try again later or check this route on bahn.de.</string>
     <string name="error_network">Network error. Check your connection and try again.</string>
     <string name="error_parse">Received an unexpected response from Deutsche Bahn. Please update the app if this persists.</string>
     <string name="error_location_permission">Location permission is required to use your current position.</string>
-    <string name="error_location_unavailable">Could not determine your location. Try again outdoors or pick a station manually.</string>
+    <string name="error_location_unavailable">No location fix was received. Try again outdoors or enter a stop manually.</string>
     <string name="ok">OK</string>
     <string name="remove">Remove</string>
     <string name="use_current_location">Use current location</string>
@@ -149,7 +149,6 @@
     <string name="transfers_with_walks">%1$d transfers · %2$d on foot</string>
     <string name="walk_leg_title">Walk</string>
     <string name="navigate_to_stop">Open in maps</string>
-    <string name="navigate_chooser">Navigate with</string>
     <string name="dticket_valid">Valid with Deutschland-Ticket</string>
     <string name="transfer_probability">Connection probability: %d%%</string>
     <string name="transfer_probability_with_buffer">Connection probability (≥%1$d min transfer): %2$d%%</string>
@@ -281,4 +280,14 @@
     <string name="app_update_dialog_message">Version %1$s is ready. Install now?</string>
     <string name="app_update_dialog_install">Install</string>
     <string name="app_update_dialog_later">Later</string>
+    <string name="about_stop_data">Offline stop data © DB InfraGO (CC BY 4.0) and OpenStreetMap contributors (ODbL 1.0).</string>
+    <string name="location_waiting">Waiting for your location…</string>
+    <string name="error_location_disabled">Location is turned off. Turn it on and try again.</string>
+    <string name="settings_favorites_on_startup">Open Favorites on launch</string>
+    <string name="settings_map_provider">External maps app</string>
+    <string name="favorite_set_destination">Set as destination</string>
+    <string name="favorite_set_from">Set as from</string>
+    <string name="map_actions">Map options</string>
+    <string name="navigate_here">Navigate here</string>
+    <string name="error_no_map_handler">Could not open the selected maps link.</string>
 </resources>

@@ -3,13 +3,14 @@ package de.openbahn.navigator.data
 import android.content.Context
 import de.openbahn.model.Location
 import de.openbahn.model.LocationType
+import java.util.PriorityQueue
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Offline railway station directory bundled from Deutsche Bahn Haltestellendaten (CC BY 4.0).
+ * Offline directory of railway stations and local public transit stops.
  * Used for instant autocomplete; live `/orte` remains a fallback for POIs / newer stops.
  */
 class StationIndex private constructor(
@@ -39,6 +40,15 @@ class StationIndex private constructor(
         nearLongitude = nearLongitude,
     )
 
+    fun preload() {
+        ensureLoaded()
+    }
+
+    fun coordinatesForEva(eva: String?): Pair<Double, Double>? {
+        if (eva == null) return null
+        return ensureLoaded().firstOrNull { it.eva == eva }?.let { it.latitude to it.longitude }
+    }
+
     /** Exact / best local match for resolving a typed station name without waiting on `/orte`. */
     fun resolveExact(query: String): Location? {
         val q = query.trim()
@@ -46,9 +56,14 @@ class StationIndex private constructor(
         val stations = ensureLoaded()
         stations.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it.toLocation() }
         if (q.length < 4) return null
-        val prefix = stations.filter { it.name.startsWith(q, ignoreCase = true) }
-        if (prefix.size == 1) return prefix.first().toLocation()
-        return null
+        val needle = q.lowercase()
+        var match: StationRecord? = null
+        for (station in stations) {
+            if (!station.searchName.startsWith(needle)) continue
+            if (match != null) return null
+            match = station
+        }
+        return match?.toLocation()
     }
 
     private fun ensureLoaded(): List<StationRecord> {
@@ -64,15 +79,18 @@ class StationIndex private constructor(
     companion object {
         const val DEFAULT_ASSET_PATH = "openbahn/stations.tsv"
 
+        // AAPT expands the source .gz asset and removes its suffix during packaging.
+        private const val TRANSIT_ASSET_PATH = "openbahn/transit-stops.tsv"
+
         private fun assetLoader(context: Context, assetPath: String): () -> List<StationRecord> = {
-            runCatching {
-                context.assets.open(assetPath).bufferedReader().useLines { lines ->
-                    lines
-                        .filter { it.isNotBlank() && !it.startsWith("#") }
-                        .mapNotNull { line -> parseLine(line) }
-                        .toList()
+            fun read(path: String): List<StationRecord> = runCatching {
+                context.assets.open(path).bufferedReader().useLines { lines ->
+                    lines.filterNot { it.startsWith("#") }.mapNotNull(::parseLine).toList()
                 }
             }.getOrDefault(emptyList())
+
+            val rail = read(assetPath)
+            if (assetPath == DEFAULT_ASSET_PATH) rail + read(TRANSIT_ASSET_PATH) else rail
         }
 
         internal fun parseLine(line: String): StationRecord? {
@@ -89,7 +107,7 @@ class StationIndex private constructor(
                 name = name,
                 latitude = lat,
                 longitude = lon,
-                importance = importance.coerceIn(0, 2),
+                importance = importance.coerceIn(0, 3),
             )
         }
 
@@ -100,47 +118,46 @@ class StationIndex private constructor(
             nearLatitude: Double? = null,
             nearLongitude: Double? = null,
         ): List<Location> {
-            val q = query.trim()
-            if (q.length < 2) return emptyList()
-            val scored = ArrayList<ScoredStation>(32)
+            val q = query.trim().lowercase()
+            if (q.length < 2 || limit <= 0) return emptyList()
+            val terms = q.split(Regex("[,\\s]+")).filter(String::isNotEmpty)
+            val hubPrefix = "$q hbf"
+            val order = compareBy<ScoredStation> { it.matchRank }
+                .thenBy { it.hubRank }
+                .thenBy { it.station.importance }
+                .thenBy { it.distanceKm }
+                .thenBy { it.station.searchName }
+                .thenBy { it.station.eva }
+            val best = PriorityQueue(limit, order.reversed())
             for (station in stations) {
-                val rank = station.name.autocompleteMatchRank(q)
-                if (rank >= 3) continue
+                val name = station.searchName
+                val index = name.indexOf(q)
+                val rank = when {
+                    name == q -> -1
+                    index == 0 -> 0
+                    index > 0 && name[index - 1].isWhitespace() -> 1
+                    index > 0 || (terms.size > 1 && terms.all { it in name }) -> 2
+                    else -> continue
+                }
+                val hubRank = when {
+                    name.startsWith(hubPrefix) -> 0
+                    " hbf" in name || " hauptbahnhof" in name -> 1
+                    else -> 2
+                }
                 val distanceKm = if (nearLatitude != null && nearLongitude != null) {
                     haversineKm(nearLatitude, nearLongitude, station.latitude, station.longitude)
                 } else {
                     Double.POSITIVE_INFINITY
                 }
-                scored += ScoredStation(station, rank, distanceKm)
+                val candidate = ScoredStation(station, rank, hubRank, distanceKm)
+                if (best.size < limit) {
+                    best.add(candidate)
+                } else if (order.compare(candidate, best.peek()) < 0) {
+                    best.poll()
+                    best.add(candidate)
+                }
             }
-            scored.sortWith(
-                compareBy<ScoredStation> { it.matchRank }
-                    .thenBy { hubBoost(it.station.name, q) }
-                    .thenBy { it.station.importance }
-                    .thenBy { it.distanceKm }
-                    .thenBy { it.station.name.lowercase() },
-            )
-            return scored.asSequence()
-                .map { it.station.toLocation() }
-                .distinctBy { it.stableKey() }
-                .take(limit)
-                .toList()
-        }
-
-        /**
-         * Prefer main stations for city-like queries: "Hamburg" → Hamburg Hbf before Dammtor.
-         * Lower is better.
-         */
-        internal fun hubBoost(name: String, query: String): Int {
-            val n = name.trim()
-            val q = query.trim()
-            if (n.equals(q, ignoreCase = true)) return 0
-            val hbf = Regex("""(?i)^${Regex.escape(q)}\s+Hbf(?:\b|$)""")
-            if (hbf.containsMatchIn(n)) return 1
-            if (n.contains(" Hbf", ignoreCase = true) || n.contains(" Hauptbahnhof", ignoreCase = true)) {
-                return 2
-            }
-            return 3
+            return best.sortedWith(order).map { it.station.toLocation() }
         }
 
         internal fun haversineKm(
@@ -166,9 +183,11 @@ internal data class StationRecord(
     val name: String,
     val latitude: Double,
     val longitude: Double,
-    /** 0 = long-distance (FV), 1 = regional (RV), 2 = private regional (DPN). */
+    /** 0 = long-distance, 1–2 = regional rail, 3 = other stops. */
     val importance: Int,
 ) {
+    val searchName = name.lowercase()
+
     fun toLocation(): Location = Location(
         id = eva,
         name = name,
@@ -182,5 +201,6 @@ internal data class StationRecord(
 private data class ScoredStation(
     val station: StationRecord,
     val matchRank: Int,
+    val hubRank: Int,
     val distanceKm: Double,
 )

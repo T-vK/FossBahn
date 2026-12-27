@@ -1,6 +1,7 @@
 package de.openbahn.navigator.data
 
 import java.io.File
+import java.util.zip.GZIPInputStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -53,6 +54,22 @@ class StationIndexAssetTest {
             nearLueneburg.any { it.name == "Hamburg-Altona" } ||
                 nearLueneburg.any { it.name.contains("S-Bahn") },
         )
+    }
+
+    @Test
+    fun bundledTransitStops_coverBusTramAndFerry() {
+        val path = "src/main/assets/openbahn/transit-stops.tsv.gz"
+        val file = listOf(File(path), File("app/$path")).first { it.isFile }
+        val stops = GZIPInputStream(file.inputStream()).bufferedReader().useLines { lines ->
+            lines.mapNotNull(StationIndex::parseLine).toList()
+        }
+        assertTrue(stops.size > 280_000)
+
+        val index = StationIndex(loadBundledStations() + stops)
+        assertEquals("100005", index.search("Kolbermoor Spielplatz Am Graben").first().evaNumber)
+        assertEquals("100004", index.resolveExact("Willy-Brandt-Platz, Frankfurt a.M.")?.evaNumber)
+        assertEquals("692778", index.search("Teufelsbrück (Fähre), Hamburg").first().evaNumber)
+        assertEquals("8002549", index.search("Hamburg").first().evaNumber)
     }
 
     @Test

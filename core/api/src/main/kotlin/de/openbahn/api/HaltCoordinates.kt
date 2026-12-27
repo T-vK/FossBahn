@@ -9,5 +9,5 @@ fun coordinatesFromHaltId(haltId: String?): Pair<Double, Double>? {
 }
 
 private const val COORD_MICRO_DEGREES = 1_000_000.0
-private val HALT_X = Regex("""@X=(\d+)@""")
-private val HALT_Y = Regex("""@Y=(\d+)@""")
+private val HALT_X = Regex("""@X=(-?\d+)@""")
+private val HALT_Y = Regex("""@Y=(-?\d+)@""")

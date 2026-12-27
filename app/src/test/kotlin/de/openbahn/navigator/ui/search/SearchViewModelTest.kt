@@ -29,6 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -507,6 +508,38 @@ class SearchViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("first", "second"), viewModel.state.value.journeys.map { it.id })
+    }
+
+    @Test
+    fun currentLocation_showsWaitingAndReportsMissingFix() = runTest(dispatcher) {
+        val fix = CompletableDeferred<Location?>()
+        every { deviceLocation.hasLocationPermission() } returns true
+        every { deviceLocation.isLocationEnabled() } returns true
+        coEvery { deviceLocation.resolveCurrentLocation() } coAnswers { fix.await() }
+        val viewModel = createViewModel()
+
+        viewModel.useCurrentLocationForFrom()
+        runCurrent()
+        assertEquals("location_waiting", viewModel.state.value.locationStatus)
+
+        fix.complete(null)
+        advanceUntilIdle()
+        assertEquals("error_location_unavailable", viewModel.state.value.locationStatus)
+    }
+
+    @Test
+    fun nowCanBeReselectedAfterChoosingAFixedTime() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        val date = LocalDateTime.of(2040, 1, 1, 12, 0)
+        viewModel.setDepartureTime(date)
+        viewModel.refreshNowTime()
+        assertEquals(date, viewModel.state.value.departureTime)
+        assertFalse(viewModel.state.value.useNow)
+
+        viewModel.selectNow()
+        assertTrue(viewModel.state.value.useNow)
+        assertEquals(0, viewModel.state.value.departureTime.second)
+        assertTrue(viewModel.state.value.departureTime.isBefore(date))
     }
 
     @Test

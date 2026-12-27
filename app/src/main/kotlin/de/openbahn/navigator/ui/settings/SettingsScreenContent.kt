@@ -1,7 +1,16 @@
 package de.openbahn.navigator.ui.settings
 
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import de.openbahn.navigator.R
+import de.openbahn.navigator.data.ExternalMapProvider
 import de.openbahn.navigator.locale.AppLanguage
 
 internal data class SettingsCategory(
@@ -19,6 +28,10 @@ internal data class SettingsItem(
 
 @Composable
 internal fun buildSettingsCategories(
+    favoritesOnStartup: Boolean,
+    onFavoritesOnStartupChange: (Boolean) -> Unit,
+    externalMapProvider: ExternalMapProvider,
+    onExternalMapProviderChange: (ExternalMapProvider) -> Unit,
     appLanguage: AppLanguage,
     onAppLanguageSelect: (AppLanguage) -> Unit,
     onTimeTolerance: de.openbahn.model.OnTimeToleranceSettings,
@@ -55,6 +68,27 @@ internal fun buildSettingsCategories(
                         selected = appLanguage,
                         onSelect = onAppLanguageSelect,
                     )
+                },
+                SettingsItem(titleRes = R.string.settings_favorites_on_startup) {
+                    val label = stringResource(R.string.settings_favorites_on_startup)
+                    Switch(
+                        checked = favoritesOnStartup,
+                        onCheckedChange = onFavoritesOnStartupChange,
+                        modifier = Modifier.semantics {
+                            contentDescription = label
+                        },
+                    )
+                },
+                SettingsItem(titleRes = R.string.settings_map_provider) {
+                    SettingsFilterChipFlow {
+                        ExternalMapProvider.entries.forEach { provider ->
+                            FilterChip(
+                                selected = provider == externalMapProvider,
+                                onClick = { onExternalMapProviderChange(provider) },
+                                label = { Text(provider.displayName) },
+                            )
+                        }
+                    }
                 },
                 SettingsItem(
                     titleRes = de.openbahn.navigator.R.string.settings_dticket_only,

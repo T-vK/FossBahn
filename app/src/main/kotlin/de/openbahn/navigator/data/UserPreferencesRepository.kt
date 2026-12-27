@@ -18,8 +18,29 @@ import kotlinx.coroutines.flow.map
 
 private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDataStore("user_prefs")
 
+enum class ExternalMapProvider(val displayName: String) {
+    GOOGLE_MAPS("Google Maps"),
+    OSMAND("OsmAnd"),
+    ORGANIC_MAPS("Organic Maps"),
+}
+
 class UserPreferencesRepository(private val context: Context) {
     private val dataStore = context.userPrefsDataStore
+
+    val favoritesOnStartup: Flow<Boolean> = dataStore.data.map { it[KEY_FAVORITES_ON_STARTUP] ?: false }
+
+    val externalMapProvider: Flow<ExternalMapProvider> = dataStore.data.map { prefs ->
+        ExternalMapProvider.entries.firstOrNull { it.name == prefs[KEY_EXTERNAL_MAP_PROVIDER] }
+            ?: ExternalMapProvider.GOOGLE_MAPS
+    }
+
+    suspend fun setFavoritesOnStartup(enabled: Boolean) {
+        dataStore.edit { it[KEY_FAVORITES_ON_STARTUP] = enabled }
+    }
+
+    suspend fun setExternalMapProvider(provider: ExternalMapProvider) {
+        dataStore.edit { it[KEY_EXTERNAL_MAP_PROVIDER] = provider.name }
+    }
 
     val onboardingCompleted: Flow<Boolean> = dataStore.data.map {
         it[KEY_ONBOARDING_DONE] ?: false
@@ -166,6 +187,8 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     companion object {
+        private val KEY_FAVORITES_ON_STARTUP = booleanPreferencesKey("favorites_on_startup")
+        private val KEY_EXTERNAL_MAP_PROVIDER = stringPreferencesKey("external_map_provider")
         private val KEY_ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         private val KEY_DTICKET_CONNECTIONS_ONLY = booleanPreferencesKey("dticket_filter_default")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")

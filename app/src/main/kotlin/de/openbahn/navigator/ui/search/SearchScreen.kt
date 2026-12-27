@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.TextButton
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,12 +48,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
@@ -65,6 +69,7 @@ import de.openbahn.navigator.ui.components.ErrorBanner
 import de.openbahn.navigator.ui.components.JourneyCard
 import de.openbahn.navigator.ui.components.LoadingIndicator
 import de.openbahn.navigator.data.stableKey
+import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,6 +120,17 @@ fun SearchScreen(
         }
     }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state.useNow, lifecycle) {
+        if (!state.useNow) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                viewModel.refreshNowTime()
+                delay(60_000L - Math.floorMod(System.currentTimeMillis(), 60_000L))
+            }
+        }
+    }
+
     LaunchedEffect(state.scrollToResultsToken) {
         if (state.scrollToResultsToken == 0L) return@LaunchedEffect
         val index = firstResultListIndex(state) ?: return@LaunchedEffect
@@ -127,35 +143,61 @@ fun SearchScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                modifier = Modifier.testTag("search_screen_title"),
-                title = { Text(stringResource(R.string.search_title)) },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        dismissKeyboard()
-                        onOpenDrawer()
-                    }) {
-                        Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.menu_open))
+            Column {
+                TopAppBar(
+                    modifier = Modifier.testTag("search_screen_title"),
+                    title = { Text(stringResource(R.string.search_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            dismissKeyboard()
+                            onOpenDrawer()
+                        }) {
+                            Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.menu_open))
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            dismissKeyboard()
+                            onOpenFavorites()
+                        }) {
+                            Icon(
+                                Icons.Default.Star,
+                                contentDescription = stringResource(R.string.search_open_favorites),
+                            )
+                        }
+                        IconButton(onClick = {
+                            dismissKeyboard()
+                            onOpenFilters()
+                        }) {
+                            Icon(Icons.Default.FilterList, contentDescription = stringResource(R.string.filters))
+                        }
+                    },
+                )
+                state.locationStatus?.let { status ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (status == "location_waiting") {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.location_waiting),
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        } else {
+                            Text(
+                                stringResource(errorStringRes(status)),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = viewModel::dismissLocationStatus) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cancel))
+                            }
+                        }
                     }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        dismissKeyboard()
-                        onOpenFavorites()
-                    }) {
-                        Icon(
-                            Icons.Default.Star,
-                            contentDescription = stringResource(R.string.search_open_favorites),
-                        )
-                    }
-                    IconButton(onClick = {
-                        dismissKeyboard()
-                        onOpenFilters()
-                    }) {
-                        Icon(Icons.Default.FilterList, contentDescription = stringResource(R.string.filters))
-                    }
-                },
-            )
+                }
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -328,6 +370,8 @@ fun SearchScreen(
                 SearchWhenSection(
                     departureTime = state.departureTime,
                     arrivalSearch = state.options.arrivalSearch,
+                    isNow = state.useNow,
+                    onNow = viewModel::selectNow,
                     onDepartureTimeChange = viewModel::setDepartureTime,
                     onArrivalSearchChange = { arrival ->
                         viewModel.updateOptions(state.options.copy(arrivalSearch = arrival))
@@ -673,6 +717,7 @@ private fun errorStringRes(key: String): Int = when (key) {
     "error_network" -> R.string.error_network
     "error_parse" -> R.string.error_parse
     "error_location_permission" -> R.string.error_location_permission
+    "error_location_disabled" -> R.string.error_location_disabled
     "error_location_unavailable" -> R.string.error_location_unavailable
     "track_missing_stations" -> R.string.track_missing_stations
     else -> R.string.error_search_failed

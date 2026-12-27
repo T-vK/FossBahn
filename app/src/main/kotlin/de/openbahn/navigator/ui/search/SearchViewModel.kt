@@ -35,6 +35,9 @@ import de.openbahn.navigator.domain.JourneySearchRepository
 import de.openbahn.navigator.tracking.DelayTrackingWorker
 import java.io.IOException
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ActiveLocationField {
     NONE,
@@ -62,7 +66,9 @@ data class SearchUiState(
     val cachedRecent: List<Location> = emptyList(),
     val favoriteLocationKeys: Set<String> = emptySet(),
     val options: JourneySearchOptions = JourneySearchOptions(),
-    val departureTime: LocalDateTime = JourneySearchTime.nowBerlin(),
+    val departureTime: LocalDateTime = JourneySearchTime.nowBerlin().truncatedTo(ChronoUnit.MINUTES),
+    val useNow: Boolean = true,
+    val locationStatus: String? = null,
     val journeys: List<Journey> = emptyList(),
     val ratedJourneys: List<RatedJourney> = emptyList(),
     val pagingEarlier: String? = null,
@@ -106,6 +112,8 @@ class SearchViewModel(
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var suggestJob: Job? = null
+    private var locationJob: Job? = null
+    private var lastSearchTime: LocalDateTime? = null
     private var predictionsJob: Job? = null
     private var searchGeneration: Long = 0L
 
@@ -323,11 +331,23 @@ class SearchViewModel(
     }
 
     fun setWhen(time: LocalDateTime, arrivalSearch: Boolean) {
-        _state.update { it.copy(departureTime = time, options = it.options.copy(arrivalSearch = arrivalSearch)) }
+        _state.update { it.copy(departureTime = time, useNow = false, options = it.options.copy(arrivalSearch = arrivalSearch)) }
     }
 
     fun setDepartureTime(time: LocalDateTime) {
-        _state.update { it.copy(departureTime = time) }
+        _state.update { it.copy(departureTime = time, useNow = false) }
+    }
+
+    fun selectNow() {
+        _state.update { it.copy(useNow = true) }
+        refreshNowTime()
+    }
+
+    fun refreshNowTime() {
+        _state.update {
+            if (it.useNow) it.copy(departureTime = JourneySearchTime.nowBerlin().truncatedTo(ChronoUnit.MINUTES))
+            else it
+        }
     }
 
     fun clearRecentLocations() {
@@ -363,7 +383,8 @@ class SearchViewModel(
                 fromQuery = route.from.name,
                 toQuery = route.to.name,
                 options = route.options,
-                departureTime = JourneySearchTime.nowBerlin(),
+                departureTime = JourneySearchTime.nowBerlin().truncatedTo(ChronoUnit.MINUTES),
+                useNow = true,
             )
         }
         search()
@@ -471,7 +492,7 @@ class SearchViewModel(
                 )
             }
             val query = _state.value.viaStops.getOrNull(index)?.query.orEmpty()
-            refreshViaSuggestions(index, query)
+            loadViaSuggestions(index, query)
         } else if (_state.value.activeViaIndex == index) {
             _state.update { it.copy(activeViaIndex = null, viaSuggestions = emptyList()) }
         }
@@ -492,33 +513,51 @@ class SearchViewModel(
     }
 
     fun useCurrentLocationForFrom() {
-        viewModelScope.launch { resolveCurrentLocation { loc, label -> selectFrom(loc, label) } }
+        val query = _state.value.fromQuery
+        resolveCurrentLocation { if (_state.value.fromQuery == query) selectFrom(it) }
     }
 
     fun useCurrentLocationForTo() {
-        viewModelScope.launch { resolveCurrentLocation { loc, label -> selectTo(loc, label) } }
+        val query = _state.value.toQuery
+        resolveCurrentLocation { if (_state.value.toQuery == query) selectTo(it) }
     }
 
     fun useCurrentLocationForVia(index: Int) {
-        viewModelScope.launch {
-            resolveCurrentLocation { location, label -> selectVia(index, location, label) }
+        val field = _state.value.viaStops.getOrNull(index) ?: return
+        resolveCurrentLocation {
+            if (_state.value.viaStops.getOrNull(index) === field) selectVia(index, it)
         }
+    }
+
+    fun dismissLocationStatus() {
+        _state.update { it.copy(locationStatus = null) }
     }
 
     fun reportLocationPermissionDenied() {
-        _state.update { it.copy(error = "error_location_permission") }
+        _state.update { it.copy(locationStatus = "error_location_permission") }
     }
 
-    private suspend fun resolveCurrentLocation(onResolved: (Location, String) -> Unit) {
-        if (!deviceLocation.hasLocationPermission()) {
-            _state.update { it.copy(error = "error_location_permission") }
-            return
-        }
-        val resolved = deviceLocation.resolveCurrentLocation(_state.value.locale)
-        if (resolved != null) {
-            onResolved(resolved.searchLocation, resolved.displayLabel)
-        } else {
-            _state.update { it.copy(error = "error_location_unavailable") }
+    private fun resolveCurrentLocation(onResolved: (Location) -> Unit) {
+        locationJob?.cancel()
+        locationJob = viewModelScope.launch {
+            if (!deviceLocation.hasLocationPermission()) {
+                reportLocationPermissionDenied()
+                return@launch
+            }
+            if (!deviceLocation.isLocationEnabled()) {
+                _state.update { it.copy(locationStatus = "error_location_disabled") }
+                return@launch
+            }
+            _state.update { it.copy(locationStatus = "location_waiting") }
+            val location = deviceLocation.resolveCurrentLocation()
+            _state.update {
+                it.copy(locationStatus = when {
+                    location != null -> null
+                    !deviceLocation.isLocationEnabled() -> "error_location_disabled"
+                    else -> "error_location_unavailable"
+                })
+            }
+            location?.let(onResolved)
         }
     }
 
@@ -530,6 +569,7 @@ class SearchViewModel(
                 fromQuery = request.from.name,
                 toQuery = request.to.name,
                 departureTime = request.departureTime,
+                useNow = false,
                 options = it.options.copy(arrivalSearch = request.arrivalSearch),
                 viaStops = emptyList(),
                 showViaStopsEditor = false,
@@ -560,7 +600,7 @@ class SearchViewModel(
     private fun refreshInstantSuggestions() {
         val viaIndex = _state.value.activeViaIndex
         if (viaIndex != null) {
-            refreshViaSuggestions(viaIndex, _state.value.viaStops.getOrNull(viaIndex)?.query.orEmpty())
+            loadViaSuggestions(viaIndex, _state.value.viaStops.getOrNull(viaIndex)?.query.orEmpty())
             return
         }
         when (_state.value.activeLocationField) {
@@ -580,17 +620,10 @@ class SearchViewModel(
             if (query.trim().length < 2) return@launch
             delay(300)
             if (_state.value.activeViaIndex != index) return@launch
-            val api = searchUseCase.searchLocations(query, _state.value.locale)
+            val api = liveAutocomplete(query)
+                .filter { it.name.matchesAutocompleteQuery(query.trim()) }
                 .excludingStations(_state.value, excludeViaIndex = index)
-            applyViaSuggestions(index, mergeWithApiResults(local, api, query))
-        }
-    }
-
-    private fun refreshViaSuggestions(index: Int, query: String) {
-        viewModelScope.launch {
-            val ranked = localAutocomplete(query)
-                .excludingStations(_state.value, excludeViaIndex = index)
-            applyViaSuggestions(index, ranked)
+            applyViaSuggestions(index, mergeSuggestions(local, api, query))
         }
     }
 
@@ -602,13 +635,10 @@ class SearchViewModel(
     }
 
     private fun refreshSuggestionsFor(field: ActiveLocationField) {
-        viewModelScope.launch {
-            val query = when (field) {
-                ActiveLocationField.FROM -> _state.value.fromQuery
-                ActiveLocationField.TO -> _state.value.toQuery
-                ActiveLocationField.NONE -> return@launch
-            }
-            applySuggestions(field, localAutocomplete(query))
+        when (field) {
+            ActiveLocationField.FROM -> loadSuggestions(_state.value.fromQuery, isFrom = true)
+            ActiveLocationField.TO -> loadSuggestions(_state.value.toQuery, isFrom = false)
+            ActiveLocationField.NONE -> Unit
         }
     }
 
@@ -617,13 +647,15 @@ class SearchViewModel(
         val history = locationHistory.rankedForAutocomplete(query, limit = limit)
         if (query.trim().length < 2) return history
         val anchor = suggestionAnchor()
-        val bundled = stationIndex.search(
-            query = query,
-            limit = limit,
-            nearLatitude = anchor?.first,
-            nearLongitude = anchor?.second,
-        )
-        return mergeWithApiResults(history, bundled, query).take(limit)
+        val bundled = withContext(Dispatchers.Default) {
+            stationIndex.search(
+                query = query,
+                limit = limit,
+                nearLatitude = anchor?.first,
+                nearLongitude = anchor?.second,
+            )
+        }
+        return mergeSuggestions(history, bundled, query, limit)
     }
 
     /** Prefer the opposite endpoint (or via/from/to) so nearby stations rank higher. */
@@ -765,9 +797,14 @@ class SearchViewModel(
     ) {
         try {
             val options = searchOptionsWithVia()
-            // Pass the user's selected time verbatim; DbVendoClient normalizes it (arrival-aware)
-            // so a chosen departure/arrival time is never silently replaced with the current time.
-            val whenTime = _state.value.departureTime
+            val whenTime = if (pagingReference != null) {
+                lastSearchTime ?: _state.value.departureTime
+            } else {
+                refreshNowTime()
+                val current = _state.value
+                (if (current.useNow) JourneySearchTime.nowBerlin() else current.departureTime)
+                    .also { lastSearchTime = it }
+            }
             val page = searchUseCase.searchJourneys(
                 from, to, options, whenTime, pagingReference,
             )
@@ -1079,21 +1116,11 @@ class SearchViewModel(
         suggestions: List<Location>,
     ): Location? {
         if (query.trim().length < 2) return null
+        if (selected?.name.equals(query.trim(), ignoreCase = true)) return selected
         val recent = locationHistory.recentMatching(query)
-        val bundled = (
-            listOfNotNull(stationIndex.resolveExact(query)) +
-                stationIndex.search(query, limit = 8)
-            ).distinctBy { it.stableKey() }
-        // Prefer selected / recent / suggestion / bundled station matches first. Akamai often
-        // returns HTML "Access Denied" for /orte; that must not abort a search when stations
-        // are already known. Never skip /orte for unresolved address-like queries.
         val localResolved = resolveLocationForSearch(
-            query,
-            selected,
-            suggestions,
-            recent,
-            apiResults = bundled,
-        )
+            query, selected, suggestions, recent, apiResults = emptyList(),
+        ) ?: withContext(Dispatchers.Default) { stationIndex.resolveExact(query) }
         if (localResolved != null) {
             OpenBahnDebugLog.d(
                 "Search",
@@ -1116,7 +1143,7 @@ class SearchViewModel(
             selected,
             suggestions,
             recent,
-            apiResults = (bundled + apiResults).distinctBy { it.stableKey() },
+            apiResults = apiResults,
         )
         if (resolved == null) {
             OpenBahnDebugLog.w(
@@ -1147,12 +1174,8 @@ class SearchViewModel(
             if (query.trim().length < 2) return@launch
             delay(300)
             if (_state.value.activeLocationField != field) return@launch
-            try {
-                val api = searchUseCase.searchLocations(query, _state.value.locale)
-                val merged = mergeWithApiResults(local, api, query)
-                applySuggestions(field, merged)
-            } catch (_: Exception) {
-            }
+            val api = liveAutocomplete(query).filter { it.name.matchesAutocompleteQuery(query.trim()) }
+            applySuggestions(field, mergeSuggestions(local, api, query))
         }
     }
 
@@ -1190,19 +1213,32 @@ class SearchViewModel(
         return filter { it.stableKey() !in blocked }
     }
 
-    private fun mergeWithApiResults(
+    private suspend fun liveAutocomplete(query: String): List<Location> = try {
+        searchUseCase.searchLocations(query, _state.value.locale)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: DbApiBlockedException) {
+        emptyList()
+    } catch (_: DbApiException) {
+        emptyList()
+    } catch (_: DbParseException) {
+        emptyList()
+    }
+
+    private fun mergeSuggestions(
         local: List<Location>,
-        api: List<Location>,
+        additional: List<Location>,
         query: String,
+        limit: Int = 8,
     ): List<Location> {
         val q = query.trim()
-        val seen = local.map { it.stableKey() }.toMutableSet()
-        val fromApi = api
-            .filter { it.stableKey() !in seen && it.name.matchesAutocompleteQuery(q) }
-            .sortedWith(
-                compareBy<Location> { it.name.autocompleteMatchRank(q) }
-                    .thenBy { it.name.lowercase() },
-            )
-        return (local + fromApi).take(8)
+        return (local + additional)
+            .distinctBy { it.stableKey() }
+            .sortedBy {
+                if (it.name.equals(q, ignoreCase = true)) -1 else it.name.autocompleteMatchRank(q)
+            }
+            .take(limit)
     }
 }

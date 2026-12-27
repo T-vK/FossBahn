@@ -33,20 +33,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.openbahn.navigator.R
-import java.time.Duration
 import java.time.LocalDate
-import de.openbahn.api.JourneySearchTime
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchWhenSection(
     departureTime: LocalDateTime,
     arrivalSearch: Boolean,
+    isNow: Boolean,
+    onNow: () -> Unit,
     onDepartureTimeChange: (LocalDateTime) -> Unit,
     onArrivalSearchChange: (Boolean) -> Unit,
     onDismissKeyboard: () -> Unit = {},
@@ -59,10 +58,6 @@ fun SearchWhenSection(
     val timeLabel = remember(departureTime) {
         DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()).format(departureTime)
     }
-    val isNow = remember(departureTime) {
-        abs(Duration.between(departureTime, JourneySearchTime.nowBerlin()).toMinutes()) <= 1
-    }
-
     val openDatePicker = remember(context, departureTime) {
         {
             DatePickerDialog(
@@ -187,7 +182,7 @@ fun SearchWhenSection(
                 onCheckedChange = { checked ->
                     if (checked) {
                         onDismissKeyboard()
-                        onDepartureTimeChange(JourneySearchTime.nowBerlin())
+                        onNow()
                     }
                 },
                 shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),

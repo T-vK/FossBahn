@@ -69,6 +69,7 @@ import de.openbahn.model.stopTimelinessIsEstimate
 import de.openbahn.model.toleranceMinutesForStop
 import de.openbahn.navigator.R
 import de.openbahn.navigator.ui.util.NavigateToStopIconButton
+import de.openbahn.navigator.ui.util.StopMapActionsDialog
 import de.openbahn.navigator.ui.util.formatJourneyClock
 import java.time.Duration
 import java.time.LocalDateTime
@@ -395,11 +396,16 @@ internal fun WalkingTimelineBlock(
     leg: Leg,
     modifier: Modifier = Modifier,
 ) {
+    var showMapActions by remember(leg) { mutableStateOf(false) }
+    if (showMapActions) {
+        StopMapActionsDialog(leg.destination, { showMapActions = false }, walkingOrigin = leg.origin)
+    }
     val duration = leg.durationMinutes?.let { formatDurationMinutesShort(it) }
     Row(
         modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
+            .clickable { showMapActions = true }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -454,7 +460,7 @@ internal fun WalkingTimelineBlock(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        NavigateToStopIconButton(stop = leg.destination, testTag = "navigate_walk_destination")
+        NavigateToStopIconButton(onClick = { showMapActions = true }, testTag = "navigate_walk_destination")
     }
 }
 
@@ -481,6 +487,10 @@ private fun TimelineStopRow(
     belowStation: @Composable (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var showMapActions by remember(stop.id, stop.name) { mutableStateOf(false) }
+    if (showMapActions) {
+        StopMapActionsDialog(stop, { showMapActions = false })
+    }
     val delay = stop.delayMinutes
         ?: delayMinutesFromTimes(stop.scheduledTime, stop.prognosedTime)
         ?: 0
@@ -536,6 +546,7 @@ private fun TimelineStopRow(
                     }
                     Text(
                         stationLabel,
+                        modifier = Modifier.clickable { showMapActions = true },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (nodeStyle != TimelineNodeStyle.Via) FontWeight.SemiBold else FontWeight.Normal,
                         color = nameColor,
@@ -561,7 +572,7 @@ private fun TimelineStopRow(
                 )
             }
         }
-        NavigateToStopIconButton(stop = stop, testTag = navigateTestTag)
+        NavigateToStopIconButton(onClick = { showMapActions = true }, testTag = navigateTestTag)
     }
 }
 

@@ -2,6 +2,7 @@ package de.openbahn.navigator.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.openbahn.navigator.data.ExternalMapProvider
 import de.openbahn.navigator.data.UserPreferencesRepository
 import de.openbahn.model.OnTimeToleranceSettings
 import de.openbahn.navigator.locale.AppLanguage
@@ -15,6 +16,20 @@ import kotlinx.coroutines.launch
 class SettingsViewModel(
     private val userPreferences: UserPreferencesRepository,
 ) : ViewModel() {
+
+    val favoritesOnStartup = userPreferences.favoritesOnStartup
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val externalMapProvider = userPreferences.externalMapProvider
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExternalMapProvider.GOOGLE_MAPS)
+
+    fun setFavoritesOnStartup(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setFavoritesOnStartup(enabled) }
+    }
+
+    fun setExternalMapProvider(provider: ExternalMapProvider) {
+        viewModelScope.launch { userPreferences.setExternalMapProvider(provider) }
+    }
 
     val appLanguage: StateFlow<AppLanguage> = userPreferences.appLanguage
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.SYSTEM)

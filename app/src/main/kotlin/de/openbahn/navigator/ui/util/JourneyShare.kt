@@ -156,13 +156,20 @@ private fun predictionSummaryLine(
 }
 
 /**
- * Shares a link to the bahn.de page for the connection, reconstructed from the API ctxRecon token.
+ * Shares the selected itinerary alongside the browser link.
  */
-fun shareJourney(context: Context, journey: Journey) {
-    val uri = journeyBookingUri(journey) ?: return
+fun shareJourney(
+    context: Context,
+    journey: Journey,
+    prediction: RatedJourney? = null,
+    predictionsRequested: Boolean = false,
+) {
+    val uri = journeyBookingUri(journey) ?: journeyTimetableUri(journey)
+    val itinerary = formatJourneyShareText(context, journey, prediction, predictionsRequested)
+    val text = if (uri == null) itinerary else "$itinerary\n\n$uri"
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, uri.toString())
+        putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(
         Intent.createChooser(intent, context.getString(R.string.share_journey_chooser)),
@@ -196,10 +203,8 @@ fun ShareJourneyIconButton(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val hasLink = journey.refreshToken?.isNotBlank() == true
     IconButton(
-        onClick = { shareJourney(context, journey) },
-        enabled = hasLink,
+        onClick = { shareJourney(context, journey, prediction, predictionsRequested) },
         modifier = modifier.testTag("journey_share"),
     ) {
         Icon(
