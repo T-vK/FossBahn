@@ -1,6 +1,10 @@
 package de.openbahn.api
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.net.cronet.okhttptransport.CronetInterceptor
+import de.openbahn.api.debug.BahnHttpDiagnostics
 import de.openbahn.api.debug.OpenBahnDebugLog
 import okhttp3.CipherSuite
 import okhttp3.ConnectionSpec
@@ -106,17 +110,10 @@ internal object BahnOkHttp {
         if (context != null) {
             val cronet = BahnCronet.engineOrNull(context)
             if (cronet != null) {
-                // Preserve Content-Type on the body first; Cronet interceptor must be last.
-                builder.addInterceptor { chain ->
-                    val req = chain.request()
-                    OpenBahnDebugLog.d(
-                        "BahnTls",
-                        "outgoing ${req.method} ${req.url} bodyCt=${req.body?.contentType()} " +
-                            "hdrCt=${req.header("Content-Type")} accept=${req.header("Accept")}",
-                    )
-                    chain.proceed(req)
-                }
+                // Observe the request after the content headers are finalized.
                 builder.addInterceptor(PreserveContentTypeInterceptor())
+                val transport = cronet.versionString.substringBefore('@')
+                builder.addInterceptor(BahnHttpDiagnostics(transport) { networkType(context) })
                 builder.addInterceptor(CronetInterceptor.newBuilder(cronet).build())
                 OpenBahnDebugLog.d("BahnTls", "OkHttp using Cronet transport (Chromium TLS)")
                 return builder.build()
@@ -127,16 +124,30 @@ internal object BahnOkHttp {
                 "BahnTls",
                 "Cronet missing; using platform OkHttp/Conscrypt (likely OPS_BLOCKED on Bahn)",
             )
-            return builder.build()
+            return builder.addInterceptor(BahnHttpDiagnostics("OkHttp/Android") { networkType(context) }).build()
         }
 
         // JVM / unit & live-api tests: OpenJDK honors jdk.tls.namedGroups.
         return builder
+            .addInterceptor(BahnHttpDiagnostics("OkHttp/JVM") { "unknown" })
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(connectionSpec))
             .sslSocketFactory(NamedGroupsSslSocketFactory(baseSslSocketFactory), trustManager)
             .build()
     }
+
+    private fun networkType(context: Context): String = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager?.activeNetwork ?: return@runCatching "unknown"
+        val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching "unknown"
+        val transports = buildList {
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("wifi")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("cellular")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("ethernet")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("vpn")
+        }
+        transports.joinToString("+").ifEmpty { "other" }
+    }.getOrDefault("unknown")
 
     private class NamedGroupsSslSocketFactory(
         private val delegate: SSLSocketFactory,

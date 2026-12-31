@@ -757,9 +757,7 @@ class DbVendoClient(
 
         const val DEFAULT_BASE_URL = "https://int.bahn.de/web/api"
         const val MOBILE_BASE_URL = "https://app.services-bahn.de/mob"
-        private const val BAHN_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Chrome/155.0.0.0 Mobile Safari/537.36"
+        private const val BAHN_USER_AGENT = "OpenBahnNavigator/1.0 (FOSS)"
         private const val MOBILE_JOURNEY_CONTENT_TYPE =
             "application/x.db.vendo.mob.verbindungssuche.v9+json"
         private const val MOBILE_LOCATION_CONTENT_TYPE =
