@@ -3,6 +3,7 @@ package de.openbahn.navigator.di
 import androidx.room.Room
 import de.openbahn.api.BahnVorhersageClient
 import de.openbahn.api.DbVendoClient
+import de.openbahn.api.TransitousClient
 import de.openbahn.navigator.BuildConfig
 import de.openbahn.navigator.data.ChangelogRepository
 import de.openbahn.navigator.data.FavoriteRouteRepository
@@ -47,6 +48,7 @@ import org.koin.dsl.module
 
 val appModule = module {
     single { DbVendoClient() }
+    single { TransitousClient(BuildConfig.VERSION_NAME) }
     single { BahnVorhersageClient(baseUrl = BuildConfig.BAHN_VORHERSAGE_API_URL) }
     single {
         Room.databaseBuilder(androidContext(), OpenBahnDatabase::class.java, "openbahn.db")
@@ -88,7 +90,7 @@ val appModule = module {
     single<JourneySearchRepository> { JourneySearchUseCase(get(), get()) }
     single { PredictionUseCase(get(), get()) }
     viewModel {
-        SearchViewModel(get(), get(), get(), get(), get(), get(), get(), androidContext(), get())
+        SearchViewModel(get(), get(), get(), get(), get(), get(), get(), androidContext(), get(), get())
     }
     viewModel { FavoritesViewModel(get(), get(), get()) }
     viewModel { StationBoardViewModel(get()) }

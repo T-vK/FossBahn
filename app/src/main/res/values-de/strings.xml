@@ -303,4 +303,10 @@
     <string name="favorite_plan_trip_summary">Verbindungen ab deinem Standort suchen</string>
     <string name="navigate_external">Navigation in externer Karten-App</string>
     <string name="using_last_known_position">Letzter bekannter Standort wird verwendet</string>
+    <string name="search_transitous">Mit Transitous suchen</string>
+    <string name="search_transitous_privacy">Dabei werden die Koordinaten von Start und Ziel sowie die Suchzeit an Transitous gesendet.</string>
+    <string name="search_transitous_results">Verbindungen von Transitous. Preise und Fahrkartengültigkeit bitte beim Verkehrsunternehmen prüfen.</string>
+    <string name="search_transitous_sources">Datenquellen von Transitous</string>
+    <string name="search_openstreetmap_attribution">© OpenStreetMap-Mitwirkende</string>
+    <string name="error_transitous">Die Suche bei Transitous ist fehlgeschlagen. Versuche es erneut oder öffne die Suche auf bahn.de.</string>
 </resources>

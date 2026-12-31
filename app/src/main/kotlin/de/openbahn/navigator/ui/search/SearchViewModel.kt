@@ -8,7 +8,11 @@ import de.openbahn.api.DbApiException
 import de.openbahn.api.DbParseException
 import de.openbahn.api.JourneySearchTime
 import de.openbahn.api.debug.OpenBahnDebugLog
+import de.openbahn.api.TransitousClient
+import de.openbahn.api.coordinatesFromHaltId
 import de.openbahn.api.haltIdForJourney
+import de.openbahn.model.AccessibilityFilter
+import de.openbahn.model.RoutingMode
 import de.openbahn.model.Journey
 import de.openbahn.model.JourneySearchResult
 import de.openbahn.model.JourneySearchOptions
@@ -92,6 +96,8 @@ data class SearchUiState(
     val error: String? = null,
     val info: String? = null,
     val showPredictions: Boolean = true,
+    val transitousAvailable: Boolean = false,
+    val usingTransitous: Boolean = false,
     val locale: String = "de",
     val hasSearched: Boolean = false,
     val showOnboarding: Boolean = false,
@@ -116,6 +122,7 @@ class SearchViewModel(
     private val deviceLocation: DeviceLocationProvider,
     private val appContext: Context,
     private val stationIndex: StationIndex = StationIndex(emptyList()),
+    private val transitous: TransitousClient? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SearchUiState())
@@ -413,6 +420,70 @@ class SearchViewModel(
     }
 
     fun search() = startSearch()
+
+    fun searchWithTransitous() {
+        val current = _state.value
+        if (!current.transitousAvailable || searchJob?.isActive == true || !canSearchWithTransitous(current)) return
+        val client = transitous ?: return
+        val from = current.from ?: return
+        val to = current.to ?: return
+        val origin = fallbackCoordinates(from) ?: return
+        val destination = fallbackCoordinates(to) ?: return
+        val options = current.options
+        searchJob = viewModelScope.launch {
+            refreshNowTime()
+            val time = if (current.useNow) JourneySearchTime.nowBerlin() else current.departureTime
+            _state.update { it.copy(isLoading = true, error = null, info = null, usingTransitous = true) }
+            try {
+                val journeys = client.search(
+                    from = origin,
+                    to = destination,
+                    fromName = from.name,
+                    toName = to.name,
+                    time = time,
+                    arriveBy = options.arrivalSearch,
+                    maxTransfers = if (options.directOnly) 0 else options.maxTransfers,
+                    minTransferMinutes = options.minTransferMinutes,
+                )
+                OpenBahnDebugLog.d("Transitous", "Search returned ${journeys.size} itineraries")
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        transitousAvailable = false,
+                        journeys = journeys,
+                        info = "info_no_connections".takeIf { journeys.isEmpty() },
+                        scrollToResultsToken = it.scrollToResultsToken + 1,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                OpenBahnDebugLog.w("Transitous", "Search failed (${e.javaClass.simpleName})")
+                _state.update { it.copy(isLoading = false, error = "error_transitous") }
+            }
+        }
+    }
+
+    fun canSearchWithTransitous(state: SearchUiState): Boolean {
+        val options = state.options
+        return transitous != null && fallbackCoordinates(state.from) != null &&
+            fallbackCoordinates(state.to) != null && state.viaStops.none { it.query.isNotBlank() || it.usesGps } &&
+            options.viaStops.isEmpty() && options.products == TransportProduct.ALL &&
+            options.accessibility == AccessibilityFilter.NONE && options.routingMode == RoutingMode.STANDARD &&
+            !options.deutschlandTicketConnectionsOnly &&
+            !options.bikeCarriage && !options.firstClass && !options.fastRoutesOnly
+    }
+
+    private fun fallbackCoordinates(location: Location?): Pair<Double, Double>? {
+        if (location == null) return null
+        val latitude = location.latitude
+        val longitude = location.longitude
+        return if (latitude != null && longitude != null) {
+            latitude to longitude
+        } else {
+            coordinatesFromHaltId(location.id) ?: stationIndex.coordinatesForEva(location.evaNumber)
+        }
+    }
 
     fun searchWithLastKnownPosition() {
         val fix = _state.value.gpsFallback ?: return
@@ -825,6 +896,8 @@ class SearchViewModel(
                 error = null,
                 info = null,
                 hasSearched = true,
+                transitousAvailable = false,
+                usingTransitous = false,
                 activeLocationField = ActiveLocationField.NONE,
                 activeViaIndex = null,
                 fromSuggestions = emptyList(),
@@ -1028,6 +1101,7 @@ class SearchViewModel(
                     isLoadingEarlier = false,
                     isLoadingLater = false,
                     error = "error_api_blocked",
+                    transitousAvailable = replaceResults && pagingReference == null && canSearchWithTransitous(it),
                 )
             }
         } catch (e: DbParseException) {

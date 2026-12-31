@@ -75,7 +75,14 @@ data class Journey(
     val refreshToken: String? = null,
     val deutschlandTicketValid: Boolean? = null,
     val remarks: List<String> = emptyList(),
+    val source: JourneySource = JourneySource.DB,
 )
+
+@Serializable
+enum class JourneySource {
+    DB,
+    TRANSITOUS,
+}
 
 @Serializable
 data class StationBoard(

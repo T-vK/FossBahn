@@ -63,12 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import de.openbahn.model.JourneySource
 import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
 import de.openbahn.navigator.R
@@ -482,7 +484,24 @@ fun SearchScreen(
                 item(key = "error") {
                     Column {
                         ErrorBanner(stringResource(errorStringRes(key)))
-                        if (key == "error_api_blocked") {
+                        if (state.transitousAvailable && !state.isLoading && viewModel.canSearchWithTransitous(state)) {
+                            Text(
+                                stringResource(R.string.search_transitous_privacy),
+                                modifier = Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    dismissKeyboard()
+                                    viewModel.searchWithTransitous()
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("search_transitous"),
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null)
+                                Text(stringResource(R.string.search_transitous), modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                        if (key == "error_api_blocked" || key == "error_transitous") {
                             OutlinedButton(
                                 onClick = {
                                     val uri = bahnSearchUri(
@@ -517,6 +536,9 @@ fun SearchScreen(
                     }
                 }
             }
+            if (state.usingTransitous) {
+                item(key = "transitous_source") { TransitousAttribution() }
+            }
             if (state.isLoading) {
                 item(key = "loading") {
                     LoadingIndicator()
@@ -546,7 +568,7 @@ fun SearchScreen(
                 }
             }
             val ratedById = state.ratedJourneys.associateBy { it.journey.id }
-            val predictionsRequested = state.showPredictions && state.hasSearched
+            val predictionsRequested = state.showPredictions && state.hasSearched && !state.usingTransitous
             val minTransferMinutes = state.options.minTransferMinutes
             items(state.journeys, key = { it.id }) { journey ->
                 val rated = ratedById[journey.id]
@@ -562,10 +584,11 @@ fun SearchScreen(
                         dismissKeyboard = dismissKeyboard,
                     )
                 } else {
+                    val isDbJourney = journey.source == JourneySource.DB
                     JourneyCard(
                         journey = journey,
                         predictionsRequested = predictionsRequested,
-                        onExtendTransferTime = viewModel::extendTransferTimeAt,
+                        onExtendTransferTime = if (isDbJourney) viewModel::extendTransferTimeAt else null,
                         currentTransferStayMinutes = viewModel::currentStayMinutesAt,
                         onOpenFullscreen = {
                             dismissKeyboard()
@@ -576,10 +599,12 @@ fun SearchScreen(
                             )
                             onOpenJourneyDetail()
                         },
-                        onTrack = {
-                            dismissKeyboard()
-                            viewModel.trackJourney(journey)
-                        },
+                        onTrack = if (isDbJourney) {
+                            {
+                                dismissKeyboard()
+                                viewModel.trackJourney(journey)
+                            }
+                        } else null,
                     )
                 }
             }
@@ -693,6 +718,7 @@ private fun firstResultListIndex(state: SearchUiState): Int? {
     if (state.from != null && state.to != null && state.hasSearched) index++
     if (state.error != null) index++
     if (state.info != null) index++
+    if (state.usingTransitous) return index
     if (state.isLoading) index++
     if (state.isRefiningArrivalResults && state.journeys.isNotEmpty()) index++
     if (state.hasSearched && state.journeys.isNotEmpty() &&
@@ -817,6 +843,7 @@ private fun errorStringRes(key: String): Int = when (key) {
     "error_select_stations" -> R.string.error_select_stations
     "error_select_via_stop" -> R.string.error_select_via_stop
     "error_api_blocked" -> R.string.error_api_blocked
+    "error_transitous" -> R.string.error_transitous
     "error_network" -> R.string.error_network
     "error_parse" -> R.string.error_parse
     "error_location_permission" -> R.string.error_location_permission
@@ -833,4 +860,21 @@ private fun infoStringRes(key: String): Int = when (key) {
     "track_started" -> R.string.track_started
     "track_already_arrived" -> R.string.track_already_arrived
     else -> R.string.info_no_connections
+}
+
+@Composable
+internal fun TransitousAttribution() {
+    val uriHandler = LocalUriHandler.current
+    Column(modifier = Modifier.fillMaxWidth().testTag("transitous_source")) {
+        Text(
+            text = stringResource(R.string.search_transitous_results),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        TextButton(onClick = { uriHandler.openUri("https://transitous.org/sources/") }) {
+            Text(stringResource(R.string.search_transitous_sources))
+        }
+        TextButton(onClick = { uriHandler.openUri("https://www.openstreetmap.org/copyright") }) {
+            Text(stringResource(R.string.search_openstreetmap_attribution))
+        }
+    }
 }

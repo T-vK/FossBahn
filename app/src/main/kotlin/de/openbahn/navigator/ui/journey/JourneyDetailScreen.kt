@@ -37,6 +37,7 @@ import de.openbahn.api.BahnVorhersageClient
 import de.openbahn.api.JourneyRatingOptions
 import de.openbahn.api.loadTripRoutesForJourneys
 import de.openbahn.model.Journey
+import de.openbahn.model.JourneySource
 import de.openbahn.navigator.R
 import de.openbahn.navigator.data.UserPreferencesRepository
 import de.openbahn.navigator.navigation.JourneyDetailPayload
@@ -48,6 +49,7 @@ import de.openbahn.navigator.domain.JourneySearchRepository
 import de.openbahn.navigator.domain.PassengerRightsRepository
 import de.openbahn.navigator.ui.components.JourneyCard
 import de.openbahn.navigator.ui.rights.PassengerRightsBanner
+import de.openbahn.navigator.ui.search.TransitousAttribution
 import de.openbahn.navigator.ui.util.shareClaimDraftEmail
 import de.openbahn.rights.model.PassengerRightsAssessment
 import kotlinx.coroutines.flow.first
@@ -77,6 +79,7 @@ fun JourneyDetailScreen(
     var rightsAssessment by remember(payload.journey.id) { mutableStateOf<PassengerRightsAssessment?>(null) }
     var showRightsBanner by remember(payload.journey.id) { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
+    val isDbJourney = payload.journey.source == JourneySource.DB
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -115,10 +118,11 @@ fun JourneyDetailScreen(
     }
 
     LaunchedEffect(payload.journey.id, payload.journey.refreshToken) {
-        refreshConnection()
+        if (isDbJourney) refreshConnection()
     }
 
     LaunchedEffect(simulationConfig, rawJourney.id) {
+        if (!isDbJourney) return@LaunchedEffect
         journey = rawJourney.applyPassengerRightsSimulation(simulationConfig)
         if (!simulationConfig.enabled) {
             showRightsBanner = false
@@ -177,7 +181,7 @@ fun JourneyDetailScreen(
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
         ) {
-            if (BuildConfig.DEBUG && simulationConfig.enabled) {
+            if (isDbJourney && BuildConfig.DEBUG && simulationConfig.enabled) {
                 item {
                     Card(
                         modifier = Modifier
@@ -199,13 +203,16 @@ fun JourneyDetailScreen(
                     }
                 }
             }
+            if (!isDbJourney) {
+                item { TransitousAttribution() }
+            }
             item {
                 JourneyCard(
                     journey = journey,
                     prediction = prediction,
                     predictionsRequested = payload.predictionsRequested,
                     expanded = true,
-                    onTrack = onTrack,
+                    onTrack = onTrack.takeIf { isDbJourney },
                     modifier = Modifier.testTag("journey_detail_card"),
                 )
             }

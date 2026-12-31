@@ -303,4 +303,10 @@
     <string name="favorite_plan_trip_summary">Find connections from your location</string>
     <string name="navigate_external">Navigate in external maps</string>
     <string name="using_last_known_position">Using last known position</string>
+    <string name="search_transitous">Search with Transitous</string>
+    <string name="search_transitous_privacy">This sends the start and destination coordinates and the search time to Transitous.</string>
+    <string name="search_transitous_results">Journeys from Transitous. Check fares and ticket validity with the operator.</string>
+    <string name="search_transitous_sources">Transitous data sources</string>
+    <string name="search_openstreetmap_attribution">© OpenStreetMap contributors</string>
+    <string name="error_transitous">Transitous couldn’t complete the search. Try again or open the search on bahn.de.</string>
 </resources>

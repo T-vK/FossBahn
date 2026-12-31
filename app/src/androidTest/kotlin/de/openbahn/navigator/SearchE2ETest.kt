@@ -6,11 +6,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,7 +67,31 @@ class SearchE2ETest {
     }
 
     @Test
-    fun blockedTimetableSearchOffersBahnWebsite() {
+    fun blockedTimetableSearchOffersRecoveryActions() {
+        submitBlockedSearch()
+        val results = composeRule.onNodeWithTag("search_results")
+        results.performScrollToKey("error")
+        waitForTag("search_open_bahn")
+        composeRule.onNodeWithTag("search_open_bahn").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_transitous").assertIsDisplayed()
+    }
+
+    /** Exercise the real fallback service on demand, while simulating DB denial. */
+    @Test
+    fun blockedTimetableSearchReturnsLiveTransitousJourneys() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("runLiveTransitousE2e") == "true")
+        submitBlockedSearch()
+        val results = composeRule.onNodeWithTag("search_results")
+        results.performScrollToKey("error")
+        composeRule.onNodeWithTag("search_transitous").performClick()
+        waitForTag("transitous_source", timeoutMillis = 25_000)
+        composeRule.waitUntil(25_000) {
+            scrollToJourneyCardIfNeeded()
+            composeRule.onAllNodesWithTag("journey_card").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun submitBlockedSearch() {
         composeRule.onNodeWithTag("search_from").performTextInput("Kiel Hbf")
         waitForTag("location_suggestion_8000199")
         composeRule.onNodeWithTag("location_suggestion_8000199").performClick()
@@ -73,8 +99,7 @@ class SearchE2ETest {
         waitForTag("location_suggestion_8002549")
         composeRule.onNodeWithTag("location_suggestion_8002549").performClick()
         composeRule.onNodeWithTag("search_button").performClick()
-        waitForTag("search_open_bahn")
-        composeRule.onNodeWithTag("search_open_bahn").assertIsDisplayed()
+        waitForTag("search_transitous")
     }
 
     @Test
