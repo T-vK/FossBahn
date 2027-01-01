@@ -85,13 +85,14 @@ class TrackingNotificationFormatterTest {
             ),
         )
 
+        // Before the (prognosed) departure: five minutes remain.
         val content = formatter.format(
             listOf(item),
-            now = at("2026-05-30T12:36:00"),
+            now = at("2026-05-30T12:30:00"),
             showDepartureCountdown = true,
         )!!
 
-        assertEquals("↑ 0:00 · Hamburg -> Berlin", content.title)
+        assertEquals("↑ 5:00 · Hamburg -> Berlin", content.title)
     }
 
     @Test
@@ -116,7 +117,7 @@ class TrackingNotificationFormatterTest {
             showArrivalCountdown = true,
         )!!
 
-        assertEquals("↓ 182:00 · Hamburg -> Berlin", content.title)
+        assertEquals("↓ 3:02:00 · Hamburg -> Berlin", content.title)
     }
 
     @Test

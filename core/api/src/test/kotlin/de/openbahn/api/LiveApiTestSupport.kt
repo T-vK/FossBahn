@@ -35,6 +35,10 @@ internal object LiveApiTestSupport {
     fun berlinDeparturePlusHours(hours: Long): LocalDateTime =
         LocalDateTime.now(BERLIN_ZONE).plusHours(hours)
 
+    /** A daytime departure tomorrow: ICE-only searches return nothing in the middle of the night. */
+    fun berlinNextMorning(): LocalDateTime =
+        LocalDateTime.now(BERLIN_ZONE).plusDays(1).withHour(10).withMinute(0).withSecond(0).withNano(0)
+
     suspend fun <T> apiCall(block: suspend () -> T): T = try {
         block()
     } catch (e: DbApiBlockedException) {

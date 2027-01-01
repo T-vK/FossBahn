@@ -36,7 +36,7 @@ class DbVendoLiveApiTest {
             ?: return@runBlocking
         val destination = apiCall { client.findStation("München Hbf", "8000261") }
             ?: return@runBlocking
-        val whenTime = LiveApiTestSupport.berlinDeparturePlusHours(3)
+        val whenTime = LiveApiTestSupport.berlinNextMorning()
         val journeys = apiCall {
             client.searchJourneys(
                 origin,
