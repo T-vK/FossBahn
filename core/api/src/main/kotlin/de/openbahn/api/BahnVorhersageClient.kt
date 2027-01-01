@@ -16,9 +16,11 @@ import io.ktor.client.request.headers
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.SerialName
@@ -34,6 +36,9 @@ class BahnVorhersageClient(
     private val baseUrl: String = DEFAULT_MOBILE_BASE_URL,
     private val httpClient: HttpClient = createHttpClient(),
 ) {
+    private val requestBackoff = OptionalRequestBackoff("BahnVorhersage", "Live predictions")
+    val requestsPaused = requestBackoff.isPaused
+
     suspend fun rateJourney(
         journey: Journey,
         options: JourneyRatingOptions = JourneyRatingOptions(),
@@ -52,90 +57,58 @@ class BahnVorhersageClient(
             else -> "rate-journeys"
         }
         val builtTrips = buildTripRoutesForRating(journeys, tripRoutes)
-        BahnVorhersageDebug.logRateBatchStart(baseUrl, apiMode, journeys, options, builtTrips)
-        if (baseUrl.isBlank()) {
-            BahnVorhersageDebug.logHeuristicFallback("baseUrl is blank", journeys.size)
-            return journeys.map { heuristicRating(it, options) }
+        if (!requestsPaused.value) {
+            BahnVorhersageDebug.logRateBatchStart(baseUrl, apiMode, journeys, options, builtTrips)
         }
-        if (usesMobileV2Api()) {
-            val rated = rateFromMobileV2(journeys, options, tripRoutes)
-            BahnVorhersageDebug.logRatedSummary(rated)
-            return rated
-        } else {
-            return journeys.map { journey ->
-                rateFromPredictorApi(journey, options)?.enrichWithHeuristics(journey, options)
-                    ?: heuristicRating(journey, options).also {
-                        BahnVorhersageDebug.logHeuristicFallback(
-                            "predictor API failed for ${journey.id}",
-                            1,
-                        )
+        if (baseUrl.isBlank()) return journeys.map { heuristicRating(it, options) }
+        return journeys.map { journey ->
+            val prediction = try {
+                requestBackoff.run {
+                    if (usesMobileV2Api()) {
+                        val trips = buildTripRoutesForRating(journey, tripRoutes)
+                        rateFromMobileV2(journey, options, trips)
+                    } else {
+                        rateFromPredictorApi(journey, options)?.enrichWithHeuristics(journey, options)
                     }
-            }.also { BahnVorhersageDebug.logRatedSummary(it) }
-        }
-        return journeys.map { heuristicRating(it, options) }.also {
-            BahnVorhersageDebug.logRatedSummary(it)
-        }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!requestsPaused.value) {
+                    BahnVorhersageDebug.logException("prediction request", e)
+                }
+                null
+            }
+            prediction ?: heuristicRating(journey, options)
+        }.also { if (!requestsPaused.value) BahnVorhersageDebug.logRatedSummary(it) }
     }
 
     private fun usesMobileV2Api(): Boolean =
         baseUrl.contains("/mobile/v2", ignoreCase = true)
 
+    /** One journey per request — the public API rejects large multi-journey payloads. */
     private suspend fun rateFromMobileV2(
-        journeys: List<Journey>,
-        options: JourneyRatingOptions,
-        tripRoutes: Map<String, List<StopEvent>>,
-    ): List<RatedJourney> =
-        journeys.map { journey ->
-            val trips = buildTripRoutesForRating(journey, tripRoutes)
-            rateFromMobileV2Batch(listOf(journey), options, trips)?.firstOrNull()
-                ?: heuristicRating(journey, options).also {
-                    BahnVorhersageDebug.logHeuristicFallback(
-                        "mobile v2 failed for ${journey.id}",
-                        1,
-                    )
-                }
-        }
-
-    /** One journey per request — the public API returns HTTP 500 on large multi-journey payloads. */
-    private suspend fun rateFromMobileV2Batch(
-        journeys: List<Journey>,
+        journey: Journey,
         options: JourneyRatingOptions,
         trips: Map<String, List<StopEvent>>,
-    ): List<RatedJourney>? {
-        if (journeys.isEmpty()) return emptyList()
-        return try {
-            val body = BahnVorhersageFptfMapper.buildRateRequest(journeys, trips)
-            val requestPayload = jsonEncoder.encodeToString(JsonElement.serializer(), body)
-            val url = baseUrl.trimEnd('/') + "/journeys"
-            BahnVorhersageDebug.logHttpRequest(url, requestPayload.length, journeys.size, trips.size)
-            val response = httpClient.post(url) {
-                contentType(ContentType.Application.Json)
-                setBody(body)
-            }
-            val status = response.status.value
-            val responseText = response.bodyAsText()
-            BahnVorhersageDebug.logHttpResponse(status, responseText.length, responseText)
-            if (!response.status.isSuccess()) {
-                return null
-            }
-            BahnVorhersageFptfMapper.parseRatedJourneys(responseText, journeys, options)
-                ?: run {
-                    BahnVorhersageDebug.logParseFailure(
-                        "see earlier mapper message",
-                        responseText,
-                    )
-                    null
-                }
-        } catch (e: Exception) {
-            BahnVorhersageDebug.logException("mobile v2", e)
-            null
+    ): RatedJourney? {
+        val journeys = listOf(journey)
+        val body = BahnVorhersageFptfMapper.buildRateRequest(journeys, trips)
+        val requestPayload = jsonEncoder.encodeToString(JsonElement.serializer(), body)
+        val url = baseUrl.trimEnd('/') + "/journeys"
+        BahnVorhersageDebug.logHttpRequest(url, requestPayload.length, journeys.size, trips.size)
+        val response = httpClient.post(url) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
         }
+        val status = response.status.value
+        val responseText = response.bodyAsText()
+        BahnVorhersageDebug.logHttpResponse(status, responseText.length, responseText)
+        if (!response.status.isSuccess()) {
+            throw DbApiException("HTTP_$status", response.headers[HttpHeaders.RetryAfter])
+        }
+        return BahnVorhersageFptfMapper.parseRatedJourneys(responseText, journeys, options)?.firstOrNull()
     }
-
-    private fun buildTripPayload(
-        journeys: List<Journey>,
-        tripRoutes: Map<String, List<StopEvent>>,
-    ): Map<String, List<StopEvent>> = buildTripRoutesForRating(journeys, tripRoutes)
 
     private fun heuristicRating(journey: Journey, options: JourneyRatingOptions): RatedJourney {
         val transfers = if (BahnVorhersageRequestBuilder.hasTransferEvents(journey)) {
@@ -191,55 +164,54 @@ class BahnVorhersageClient(
         options: JourneyRatingOptions,
     ): RatedJourney? {
         if (!BahnVorhersageRequestBuilder.hasTransferEvents(journey)) return null
-        return try {
-            val body = BahnVorhersageRequestBuilder.build(journey, options.minTransferMinutes)
-            if (body.isEmpty()) return null
-            val response: RateJourneysResponse = httpClient.post("$baseUrl/rate-journeys/") {
-                contentType(ContentType.Application.Json)
-                setBody(body)
-            }.body()
-            val scores = response.transferScores.orEmpty()
-            if (scores.isEmpty() || scores.all { it == null }) return null
-            val offset = response.offset ?: 0
-            val transferPredictions = scores.mapIndexed { index, score ->
-                val distribution = response.predictions?.getOrNull(index)
-                val transferMins = transferMinutesAt(journey, index)
-                val adjustedScore = when {
-                    distribution != null && options.minTransferMinutes != null && transferMins != null ->
-                        PredictionScoring.transferSuccessFromDistribution(
-                            distribution = distribution,
-                            offset = offset,
-                            prognosedTransferMinutes = transferMins,
-                            minTransferMinutes = options.minTransferMinutes,
-                        )
-                    else -> score
-                }
-                TransferPrediction(
-                    legIndex = index,
-                    successProbability = adjustedScore,
-                    delayDistribution = distribution,
-                    isEstimate = false,
-                )
-            }
-            val punctuality = punctualityFromApi(journey, response, offset, options)
-            val stopTimeliness = stopTimelinessFromApi(
-                journey = journey,
-                response = response,
-                offset = offset,
-                options = options,
-                transferPredictions = transferPredictions,
-            )
-            RatedJourney(
-                journey = journey,
-                predictions = transferPredictions,
-                stopTimeliness = stopTimeliness,
-                punctualityProbability = punctuality,
-                punctualityIsEstimate = false,
-            ).withMetadata(options)
-        } catch (e: Exception) {
-            BahnVorhersageDebug.logException("rate-journeys for ${journey.id}", e)
-            null
+        val body = BahnVorhersageRequestBuilder.build(journey, options.minTransferMinutes)
+        if (body.isEmpty()) return null
+        val httpResponse = httpClient.post("$baseUrl/rate-journeys/") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
         }
+        if (!httpResponse.status.isSuccess()) {
+            throw DbApiException("HTTP_${httpResponse.status.value}", httpResponse.headers[HttpHeaders.RetryAfter])
+        }
+        val response: RateJourneysResponse = httpResponse.body()
+        val scores = response.transferScores.orEmpty()
+        if (scores.isEmpty() || scores.all { it == null }) return null
+        val offset = response.offset ?: 0
+        val transferPredictions = scores.mapIndexed { index, score ->
+            val distribution = response.predictions?.getOrNull(index)
+            val transferMins = transferMinutesAt(journey, index)
+            val adjustedScore = when {
+                distribution != null && options.minTransferMinutes != null && transferMins != null ->
+                    PredictionScoring.transferSuccessFromDistribution(
+                        distribution = distribution,
+                        offset = offset,
+                        prognosedTransferMinutes = transferMins,
+                        minTransferMinutes = options.minTransferMinutes,
+                    )
+                else -> score
+            }
+            TransferPrediction(
+                legIndex = index,
+                successProbability = adjustedScore,
+                delayDistribution = distribution,
+                isEstimate = false,
+            )
+        }
+        val punctuality = punctualityFromApi(journey, response, offset, options)
+        val stopTimeliness = stopTimelinessFromApi(
+            journey = journey,
+            response = response,
+            offset = offset,
+            options = options,
+            transferPredictions = transferPredictions,
+        )
+        return RatedJourney(
+            journey = journey,
+            predictions = transferPredictions,
+            stopTimeliness = stopTimeliness,
+            punctualityProbability = punctuality,
+            punctualityIsEstimate = false,
+        ).withMetadata(options)
     }
 
     private fun transferMinutesAt(journey: Journey, legIndex: Int): Long? {

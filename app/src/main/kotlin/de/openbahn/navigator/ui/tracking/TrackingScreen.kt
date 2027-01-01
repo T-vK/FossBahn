@@ -36,7 +36,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import de.openbahn.navigator.R
 import de.openbahn.navigator.navigation.JourneyNavigation
+import de.openbahn.navigator.ui.components.ErrorBanner
 import de.openbahn.navigator.ui.components.JourneyCard
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,8 +50,9 @@ fun TrackingScreen(
     viewModel: TrackingViewModel = koinViewModel(),
 ) {
     val tracked by viewModel.tracked.collectAsState()
-    val predictions by viewModel.predictions.collectAsState()
+    val predictions by viewModel.predictions.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val liveDataPaused by viewModel.liveDataPaused.collectAsState()
     val showBatteryBanner by viewModel.showBatteryOptimizationBanner.collectAsState()
     val highlightId by viewModel.highlightTrackedJourneyId.collectAsState()
     var showInfoDialog by remember { mutableStateOf(false) }
@@ -123,6 +126,9 @@ fun TrackingScreen(
             if (tracked.isEmpty()) {
                 Text(stringResource(R.string.tracking_empty))
             } else {
+                if (liveDataPaused) {
+                    ErrorBanner(stringResource(R.string.tracking_live_data_paused))
+                }
                 LazyColumn(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(8.dp),

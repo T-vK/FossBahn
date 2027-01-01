@@ -70,6 +70,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import de.openbahn.api.BahnVorhersageClient
+import de.openbahn.api.DbVendoClient
 import de.openbahn.model.JourneySource
 import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
@@ -85,6 +87,7 @@ import de.openbahn.navigator.data.stableKey
 import de.openbahn.navigator.ui.util.bahnSearchUri
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import java.text.DateFormat
 import java.util.Date
 
@@ -98,6 +101,12 @@ fun SearchScreen(
     viewModel: SearchViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val dbLiveDataPaused by koinInject<DbVendoClient>().liveDataPaused.collectAsState()
+    val predictionsPaused by koinInject<BahnVorhersageClient>().requestsPaused.collectAsState()
+    val showLiveDataPause = state.journeys.isNotEmpty() && !state.usingTransitous && dbLiveDataPaused
+    val showPredictionPause = state.journeys.isNotEmpty() && !state.usingTransitous &&
+        state.showPredictions && predictionsPaused
+
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val dismissKeyboard = rememberDismissSearchKeyboard()
@@ -200,7 +209,7 @@ fun SearchScreen(
 
     LaunchedEffect(state.scrollToResultsToken) {
         if (state.scrollToResultsToken == 0L) return@LaunchedEffect
-        val index = firstResultListIndex(state) ?: return@LaunchedEffect
+        val index = firstResultListIndex(state, showLiveDataPause || showPredictionPause) ?: return@LaunchedEffect
         listState.animateScrollToItem(index)
     }
 
@@ -539,6 +548,14 @@ fun SearchScreen(
             if (state.usingTransitous) {
                 item(key = "transitous_source") { TransitousAttribution() }
             }
+            if (showLiveDataPause || showPredictionPause) {
+                item(key = "optional_requests_paused") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (showLiveDataPause) ErrorBanner(stringResource(R.string.tracking_live_data_paused))
+                        if (showPredictionPause) ErrorBanner(stringResource(R.string.search_predictions_paused))
+                    }
+                }
+            }
             if (state.isLoading) {
                 item(key = "loading") {
                     LoadingIndicator()
@@ -688,7 +705,7 @@ private fun PagingConnectionsButton(
 }
 
 /** List index of the first connection card, matching [SearchScreen] item order. */
-private fun firstResultListIndex(state: SearchUiState): Int? {
+private fun firstResultListIndex(state: SearchUiState, showPause: Boolean): Int? {
     if (!state.hasSearched || state.isLoading) return null
     if (state.journeys.isEmpty() && state.ratedJourneys.isEmpty()) return null
 
@@ -718,7 +735,7 @@ private fun firstResultListIndex(state: SearchUiState): Int? {
     if (state.from != null && state.to != null && state.hasSearched) index++
     if (state.error != null) index++
     if (state.info != null) index++
-    if (state.usingTransitous) return index
+    if (state.usingTransitous || showPause) return index
     if (state.isLoading) index++
     if (state.isRefiningArrivalResults && state.journeys.isNotEmpty()) index++
     if (state.hasSearched && state.journeys.isNotEmpty() &&

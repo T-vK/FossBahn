@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.Context
 import de.openbahn.api.debug.OpenBahnDebugLog
 import de.openbahn.navigator.BuildConfig
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,16 +32,29 @@ class AppUpdateCoordinator(
     val pendingUpdate: StateFlow<PendingUpdate?> = _pendingUpdate.asStateFlow()
 
     private var lastDeferredVersionCode: Int = 0
-    private var downloadInProgress = false
+    private val updateLock = Mutex()
+    private var lastCheckedAt: Long? = null
 
     suspend fun checkForUpdate() {
-        if (downloadInProgress) return
-        val latest = runCatching { releaseResolver.fetchLatestApk(context.packageName) }
-            .onFailure { e ->
-                OpenBahnDebugLog.w(TAG, "update check failed (offline?): ${e.message}")
-            }
-            .getOrNull()
-            ?: return
+        if (!updateLock.tryLock()) return
+        try {
+            val now = SystemClock.elapsedRealtime()
+            val lastCheck = lastCheckedAt
+            if (lastCheck != null && now - lastCheck < AppUpdateMonitor.CHECK_INTERVAL_MS) return
+            lastCheckedAt = now
+            checkAndDownload()
+        } catch (e: CancellationException) {
+            lastCheckedAt = null
+            throw e
+        } catch (e: Exception) {
+            OpenBahnDebugLog.w(TAG, "update check failed: ${e.message}")
+        } finally {
+            updateLock.unlock()
+        }
+    }
+
+    private suspend fun checkAndDownload() {
+        val latest = releaseResolver.fetchLatestApk(context.packageName) ?: return
         val installedCode = BuildConfig.VERSION_CODE
         if (latest.versionCode <= installedCode) {
             if (_pendingUpdate.value != null) clearPending()
@@ -51,18 +67,11 @@ class AppUpdateCoordinator(
             TAG,
             "New version ${latest.versionName} (${latest.versionCode}) > installed $installedCode",
         )
-        downloadInProgress = true
-        try {
-            val apk = installer.downloadApk(latest) ?: return
-            val pending = PendingUpdate(apk, latest.versionName, latest.versionCode)
-            _pendingUpdate.value = pending
-            notifier.showUpdateReady(latest.versionName)
-            OpenBahnDebugLog.d(TAG, "Update ready: ${latest.versionName} (${apk.length()} bytes)")
-        } catch (e: Exception) {
-            OpenBahnDebugLog.w(TAG, "update download failed: ${e.message}")
-        } finally {
-            downloadInProgress = false
-        }
+        val apk = installer.downloadApk(latest) ?: return
+        val pending = PendingUpdate(apk, latest.versionName, latest.versionCode)
+        _pendingUpdate.value = pending
+        notifier.showUpdateReady(latest.versionName)
+        OpenBahnDebugLog.d(TAG, "Update ready: ${latest.versionName} (${apk.length()} bytes)")
     }
 
     fun installFrom(activity: Activity): Boolean {

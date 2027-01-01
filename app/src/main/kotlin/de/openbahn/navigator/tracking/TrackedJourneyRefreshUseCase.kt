@@ -8,6 +8,10 @@ import de.openbahn.model.maxDelayMinutes
 import de.openbahn.model.withRealtimeFrom
 import de.openbahn.navigator.data.TrackedJourneyEntity
 import de.openbahn.navigator.data.TrackedJourneyRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 
 data class RefreshNotificationResult(
@@ -21,30 +25,34 @@ class TrackedJourneyRefreshUseCase(
     private val rightsCheck: TrackedJourneyRightsCheckUseCase,
     private val platformNotifier: PlatformChangeNotifier,
 ) {
+    val liveDataPaused = client.liveDataPaused
+    private val refreshLock = Mutex()
+    private val lastRefresh = mutableMapOf<String, Long>()
+
     suspend fun refreshJourney(journey: Journey): Journey = refreshWithLiveData(journey)
 
-    suspend fun refreshAllActive(): Int {
+    suspend fun refreshAllActive(): Int = refreshLock.withLock {
         val active = repository.getActiveForWorker()
-        if (active.isEmpty()) return 0
-        active.forEach { entity ->
-            val result = refreshTrackedEntity(entity)
-            repository.updateJourney(entity.id, result.merged)
+        lastRefresh.keys.retainAll(active.mapTo(mutableSetOf()) { it.id })
+        active.count { entity ->
+            val result = refreshTrackedEntity(entity) ?: return@count false
+            persistRefresh(entity, result)
             notifyPlatformChanges(entity, result.platformChanges)
+            true
         }
-        return active.size
     }
 
     suspend fun refreshAndCheckNotifications(
         entityId: String,
         refreshToken: String,
         notificationIncrementMinutes: Int,
-    ): RefreshNotificationResult? {
-        val active = repository.getActiveForWorker().firstOrNull { it.id == entityId } ?: return null
-        val result = refreshTrackedEntity(active.copy(refreshToken = refreshToken))
-        repository.updateJourney(entityId, result.merged)
-        val merged = result.merged
-        val platformChanges = result.platformChanges
-        val maxDelay = merged.maxDelayMinutes()
+    ): RefreshNotificationResult? = refreshLock.withLock {
+        val entities = repository.getActiveForWorker()
+        lastRefresh.keys.retainAll(entities.mapTo(mutableSetOf()) { it.id })
+        val active = entities.firstOrNull { it.id == entityId } ?: return@withLock null
+        val result = refreshTrackedEntity(active.copy(refreshToken = refreshToken)) ?: return@withLock null
+        persistRefresh(active, result)
+        val maxDelay = result.merged.maxDelayMinutes()
         val decision = DelayNotificationPolicy.evaluate(
             currentDelayMinutes = maxDelay,
             lastNotifiedDelayMinutes = active.lastNotifiedDelayMinutes,
@@ -52,7 +60,7 @@ class TrackedJourneyRefreshUseCase(
         )
         rightsCheck.evaluateAndNotify(
             trackedId = entityId,
-            journey = merged,
+            journey = result.merged,
             minTransferMinutes = 0,
         )
         val delayMinutes = if (decision.shouldNotify) {
@@ -61,10 +69,11 @@ class TrackedJourneyRefreshUseCase(
         } else {
             null
         }
-        return RefreshNotificationResult(
-            delayMinutes = delayMinutes,
-            platformChanges = platformChanges,
-        )
+        RefreshNotificationResult(delayMinutes, result.platformChanges)
+    }
+
+    private suspend fun persistRefresh(entity: TrackedJourneyEntity, result: RefreshEntityResult) {
+        if (result.changed) repository.updateJourney(entity.id, result.merged)
     }
 
     /** @deprecated Use [refreshAndCheckNotifications]. */
@@ -78,7 +87,9 @@ class TrackedJourneyRefreshUseCase(
         notificationIncrementMinutes = notificationIncrementMinutes,
     )?.delayMinutes
 
-    private suspend fun refreshTrackedEntity(entity: TrackedJourneyEntity): RefreshEntityResult {
+    private suspend fun refreshTrackedEntity(entity: TrackedJourneyEntity): RefreshEntityResult? {
+        val lastAttempt = lastRefresh[entity.id]
+        if (lastAttempt != null && System.nanoTime() - lastAttempt < TimeUnit.SECONDS.toNanos(5)) return null
         val existing = Json.decodeFromString<Journey>(entity.journeyJson)
         val token = entity.refreshToken?.takeIf { it.isNotBlank() }
         val toRefresh = if (token != null) existing.copy(refreshToken = token) else existing
@@ -89,8 +100,11 @@ class TrackedJourneyRefreshUseCase(
             runCatching { Json.decodeFromString<Location>(it) }.getOrNull()
         }
         val merged = refreshWithLiveData(toRefresh, storedFrom, storedTo)
+        lastRefresh[entity.id] = System.nanoTime()
+        if (liveDataPaused.value && merged == existing) return null
         return RefreshEntityResult(
             merged = merged,
+            changed = merged != existing,
             platformChanges = PlatformChangeDetector.detect(existing, merged),
         )
     }
@@ -116,13 +130,14 @@ class TrackedJourneyRefreshUseCase(
         val to = legTo ?: storedTo
         val token = journey.refreshToken?.takeIf { it.isNotBlank() }
         val afterRefresh = if (token != null) {
-            runCatching { client.refreshJourney(token) }
-                .onFailure { e ->
-                    OpenBahnDebugLog.w("Tracking", "refreshJourney failed: ${e.message}")
-                }
-                .getOrNull()
-                ?.let { journey.withRealtimeFrom(it) }
-                ?: journey
+            try {
+                client.refreshJourney(token)?.let { journey.withRealtimeFrom(it) } ?: journey
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!liveDataPaused.value) OpenBahnDebugLog.w("Tracking", "refreshJourney failed: ${e.message}")
+                journey
+            }
         } else {
             journey
         }
@@ -140,6 +155,7 @@ class TrackedJourneyRefreshUseCase(
 
     private data class RefreshEntityResult(
         val merged: Journey,
+        val changed: Boolean,
         val platformChanges: List<PlatformChange>,
     )
 }

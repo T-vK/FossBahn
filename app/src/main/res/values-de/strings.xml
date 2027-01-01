@@ -309,4 +309,6 @@
     <string name="search_transitous_sources">Datenquellen von Transitous</string>
     <string name="search_openstreetmap_attribution">© OpenStreetMap-Mitwirkende</string>
     <string name="error_transitous">Die Suche bei Transitous ist fehlgeschlagen. Versuche es erneut oder öffne die Suche auf bahn.de.</string>
+    <string name="tracking_live_data_paused">DB-Echtzeitupdates sind pausiert. Zeiten und Gleise können veraltet sein.</string>
+    <string name="search_predictions_paused">Live-Prognosen sind pausiert. Es werden Schätzungen angezeigt.</string>
 </resources>

@@ -10,6 +10,7 @@ import de.openbahn.model.tripRouteStops
 import de.openbahn.model.withDelaysFrom
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -39,6 +40,7 @@ internal class TripRouteFetcher(
                 } else {
                     runCatching { client.fetchTripRoute(tripId) }
                         .onFailure { e ->
+                            if (e is CancellationException) throw e
                             OpenBahnDebugLog.w(TAG, "fahrt failed tripId=${tripId.take(48)}: ${e.message}")
                         }
                         .getOrDefault(emptyList())
@@ -46,7 +48,10 @@ internal class TripRouteFetcher(
             }
             val board = async {
                 runCatching { fetchRouteFromBoard(leg, tripId, segment) }
-                    .onFailure { e -> OpenBahnDebugLog.w(TAG, "board route failed: ${e.message}") }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        OpenBahnDebugLog.w(TAG, "board route failed: ${e.message}")
+                    }
                     .getOrDefault(emptyList())
             }
             fahrt.await() to board.await()

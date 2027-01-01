@@ -473,6 +473,7 @@ class SearchViewModelTest {
         assertFalse(interim.isLoading)
         assertTrue(interim.isRefiningArrivalResults)
         assertEquals(listOf("best", "later"), interim.journeys.map { it.id })
+        coVerify(exactly = 0) { searchRepository.rateJourney(any(), any()) }
 
         earlierGate.complete(Unit)
         advanceUntilIdle()
@@ -483,6 +484,8 @@ class SearchViewModelTest {
             listOf("preceding", "best", "later"),
             finalState.journeys.map { it.id },
         )
+        coVerify(exactly = 1) { searchRepository.rateJourney(best, any()) }
+        coVerify(exactly = 3) { searchRepository.rateJourney(any(), any()) }
     }
 
     @Test

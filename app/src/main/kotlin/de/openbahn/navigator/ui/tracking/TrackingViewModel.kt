@@ -13,19 +13,21 @@ import de.openbahn.navigator.data.UserPreferencesRepository
 import de.openbahn.navigator.data.TrackedJourneyWithJourney
 import de.openbahn.navigator.domain.JourneySearchRepository
 import de.openbahn.navigator.tracking.BatteryOptimizationHelper
-import de.openbahn.navigator.tracking.JourneyTrackingCoordinator
 import de.openbahn.navigator.tracking.TrackedJourneyRefreshUseCase
 import de.openbahn.navigator.ui.util.parseJourneyDateTime
 import java.time.LocalDateTime
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class TrackingViewModel(
@@ -33,53 +35,45 @@ class TrackingViewModel(
     private val refreshUseCase: TrackedJourneyRefreshUseCase,
     private val searchRepository: JourneySearchRepository,
     private val pendingSearch: PendingSearchRepository,
-    private val trackingCoordinator: JourneyTrackingCoordinator,
     private val userPreferences: UserPreferencesRepository,
     private val appContext: Context,
 ) : ViewModel() {
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+    val liveDataPaused = refreshUseCase.liveDataPaused
 
     private val _highlightTrackedJourneyId = MutableStateFlow<String?>(null)
     val highlightTrackedJourneyId: StateFlow<String?> = _highlightTrackedJourneyId.asStateFlow()
 
-    private val _predictions = MutableStateFlow<Map<String, RatedJourney>>(emptyMap())
-
-    /** Bahn-Vorhersage ratings for the tracked journeys, keyed by journey id. */
-    val predictions: StateFlow<Map<String, RatedJourney>> = _predictions.asStateFlow()
-
-    private var predictionsJob: Job? = null
-
-    init {
-        viewModelScope.launch {
-            trackingCoordinator.restoreOnLaunch()
-            refreshNow()
-        }
-    }
-
     val tracked = repository.observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<TrackedJourneyWithJourney>())
 
-    init {
-        viewModelScope.launch {
-            tracked.collect { list -> refreshPredictions(list) }
-        }
-    }
+    private var cachedPredictions = emptyMap<String, RatedJourney>()
 
-    private fun refreshPredictions(list: List<TrackedJourneyWithJourney>) {
-        predictionsJob?.cancel()
-        val activeIds = list.map { it.journey.id }.toSet()
-        _predictions.update { current -> current.filterKeys { it in activeIds } }
-        if (list.isEmpty()) return
-        predictionsJob = viewModelScope.launch {
+    /** Observe predictions only while the Live Updates screen is collecting them. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val predictions: StateFlow<Map<String, RatedJourney>> = tracked
+        .map { list -> list.map { it.journey } }
+        .distinctUntilChanged()
+        .transformLatest { journeys ->
+            val activeIds = journeys.mapTo(mutableSetOf()) { it.id }
+            cachedPredictions = cachedPredictions.filterKeys { it in activeIds }
+            emit(cachedPredictions)
             val options = JourneyRatingOptions(onTimeTolerance = userPreferences.onTimeTolerance.first())
-            list.forEach { item ->
-                val rated = runCatching { searchRepository.rateJourney(item.journey, options) }.getOrNull()
-                    ?: return@forEach
-                _predictions.update { it + (item.journey.id to rated) }
+            for (journey in journeys) {
+                if (cachedPredictions[journey.id]?.journey == journey) continue
+                val rated = try {
+                    searchRepository.rateJourney(journey, options)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    continue
+                }
+                cachedPredictions = cachedPredictions + (journey.id to rated)
+                emit(cachedPredictions)
             }
         }
-    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyMap())
 
     val showBatteryOptimizationBanner = combine(
         tracked,
@@ -93,7 +87,7 @@ class TrackingViewModel(
     fun refreshNow(force: Boolean = false) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            if (!force && now - lastRefreshEpochMs < MIN_REFRESH_INTERVAL_MS) return@launch
+            if (_isRefreshing.value || (!force && now - lastRefreshEpochMs < MIN_REFRESH_INTERVAL_MS)) return@launch
             _isRefreshing.value = true
             try {
                 repository.pruneArrived()

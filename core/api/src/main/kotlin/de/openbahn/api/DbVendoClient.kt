@@ -48,10 +48,6 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.charsets.Charsets
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -64,7 +60,6 @@ import kotlinx.serialization.json.add
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
  * Kotlin client for the public bahn.de vendo API (no API key required).
@@ -76,11 +71,8 @@ class DbVendoClient(
 ) {
     private val tripRouteFetcher = TripRouteFetcher(this)
 
-    @Volatile
-    private var lastOptionalBoardDenial: Long? = null
-
-    @Volatile
-    private var lastRefreshDenial: Long? = null
+    private val liveDataBackoff = OptionalRequestBackoff("DbVendo", "Optional DB live data")
+    val liveDataPaused = liveDataBackoff.isPaused
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -340,12 +332,12 @@ class DbVendoClient(
         if (status == 403 || status == 452 || status == 429) {
             rejectBlockedApiBody(trimmed, "$label blocked (HTTP $status)")
             if (status != 429) throw DbApiBlockedException("$label blocked (HTTP $status)")
-            throw DbApiException("HTTP_$status")
+            throw DbApiException("HTTP_$status", response.headers[HttpHeaders.RetryAfter])
+        }
+        if (status !in 200..299) {
+            throw DbApiException("HTTP_$status", response.headers[HttpHeaders.RetryAfter])
         }
         rejectBlockedApiBody(trimmed, "$label blocked")
-        if (status !in 200..299) {
-            throw DbApiException("HTTP_$status")
-        }
         return text
     }
 
@@ -397,11 +389,15 @@ class DbVendoClient(
     /** All stops on the vehicle run (before/after your segment), via bahn.de trip id. */
     suspend fun fetchTripRoute(journeyId: String): List<StopEvent> {
         if (journeyId.isBlank()) return emptyList()
-        val text = httpClient.get("$baseUrl/reiseloesung/fahrt") {
-            webBahnHeaders()
-            parameter("journeyId", journeyId)
-        }.bodyAsText()
-        if (text.contains("OPS_BLOCKED")) throw DbApiBlockedException("Trip route blocked")
+        val text = liveDataBackoff.run {
+            readApiText(
+                httpClient.get("$baseUrl/reiseloesung/fahrt") {
+                    webBahnHeaders()
+                    parameter("journeyId", journeyId)
+                },
+                label = "fahrt",
+            )
+        } ?: return emptyList()
         val stops = JourneyResponseParser.parseFahrtRoute(text)
         if (stops.isEmpty()) {
             OpenBahnDebugLog.w(
@@ -426,23 +422,23 @@ class DbVendoClient(
         durationMinutes: Int = BOARD_LOOKUP_MINUTES,
     ): String {
         val path = if (departures) "abfahrten" else "ankuenfte"
-        return httpClient.get("$baseUrl/reiseloesung/$path") {
-            webBahnHeaders()
-            parameter("ortExtId", stationExtId)
-            parameter("datum", whenTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")))
-            parameter("zeit", whenTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
-            parameter("dauer", durationMinutes)
-            if (mitVias) parameter("mitVias", true)
-            parameter("locale", locale)
-        }.bodyAsText()
+        return liveDataBackoff.run {
+            val response = httpClient.get("$baseUrl/reiseloesung/$path") {
+                webBahnHeaders()
+                parameter("ortExtId", stationExtId)
+                parameter("datum", whenTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")))
+                parameter("zeit", whenTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
+                parameter("dauer", durationMinutes)
+                if (mitVias) parameter("mitVias", true)
+                parameter("locale", locale)
+            }
+            readApiText(response, label = path)
+        } ?: "{}"
     }
 
     suspend fun refreshJourney(refreshToken: String): Journey? {
-        val lastDenial = lastRefreshDenial
-        if (lastDenial != null && System.nanoTime() - lastDenial < LIVE_DATA_BACKOFF_NANOS) return null
-
         val body = buildJsonObject { put("ctxRecon", refreshToken); put("poly", true) }
-        val text = try {
+        val text = liveDataBackoff.run {
             readApiText(
                 httpClient.post("$baseUrl/reiseloesung/verbindung") {
                     webBahnHeaders()
@@ -451,11 +447,7 @@ class DbVendoClient(
                 },
                 label = "Journey refresh",
             )
-        } catch (e: DbApiBlockedException) {
-            lastRefreshDenial = System.nanoTime()
-            OpenBahnDebugLog.w("DbVendo", "Pausing journey refresh requests: ${e.message}")
-            throw e
-        }
+        } ?: return null
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         return JourneyMapper.mapRefresh(root)
     }
@@ -470,22 +462,21 @@ class DbVendoClient(
         to: Location? = null,
         refreshJourneyDetails: Boolean = true,
     ): List<Journey> {
-        if (journeys.isEmpty()) return journeys
-        return coroutineScope {
-            val semaphore = Semaphore(MAX_CONCURRENT_JOURNEY_REFRESH)
-            val departureCache = mutableMapOf<String, List<BoardEntry>>()
-            val arrivalCache = mutableMapOf<String, List<BoardEntry>>()
-            journeys.map { journey ->
-                async {
-                    val afterRefresh = journey.refreshToken?.takeIf { refreshJourneyDetails && it.isNotBlank() }?.let { token ->
-                        semaphore.withPermit {
-                            runCatching { refreshJourney(token) }.getOrNull()
-                        }
-                    }?.let { refreshed -> journey.withRealtimeFrom(refreshed) } ?: journey
-
-                    enrichDelaysFromStationBoards(afterRefresh, from, to, departureCache, arrivalCache)
+        val departureCache = mutableMapOf<String, List<BoardEntry>>()
+        val arrivalCache = mutableMapOf<String, List<BoardEntry>>()
+        return journeys.map { journey ->
+            val token = journey.refreshToken?.takeIf { refreshJourneyDetails && it.isNotBlank() }
+            val refreshed = token?.let {
+                try {
+                    refreshJourney(it)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-            }.map { it.await() }
+            }
+            val afterRefresh = refreshed?.let { journey.withRealtimeFrom(it) } ?: journey
+            enrichDelaysFromStationBoards(afterRefresh, from, to, departureCache, arrivalCache)
         }
     }
 
@@ -655,23 +646,14 @@ class DbVendoClient(
         return updated
     }
 
-    private suspend fun optionalBoardEntries(fetch: suspend () -> List<BoardEntry>): List<BoardEntry> {
-        val lastDenial = lastOptionalBoardDenial
-        if (lastDenial != null && System.nanoTime() - lastDenial < LIVE_DATA_BACKOFF_NANOS) {
-            return emptyList()
-        }
-        return try {
-            fetch()
-        } catch (e: DbApiBlockedException) {
-            lastOptionalBoardDenial = System.nanoTime()
-            OpenBahnDebugLog.w("DbVendo", "Pausing optional realtime board requests: ${e.message}")
-            emptyList()
+    private suspend fun optionalBoardEntries(fetch: suspend () -> List<BoardEntry>): List<BoardEntry> =
+        try {
+            liveDataBackoff.run(fetch).orEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             emptyList()
         }
-    }
 
     private fun boardCacheKey(station: Location, whenTime: LocalDateTime): String =
         "${station.evaNumber ?: station.id}|${whenTime.toLocalDate()}|${whenTime.hour}"
@@ -751,13 +733,13 @@ class DbVendoClient(
     fun close() = httpClient.close()
 
     companion object {
-        private const val MAX_CONCURRENT_JOURNEY_REFRESH = 4
         private const val BOARD_LOOKUP_MINUTES = 180
-        private val LIVE_DATA_BACKOFF_NANOS = TimeUnit.MINUTES.toNanos(2)
 
         const val DEFAULT_BASE_URL = "https://int.bahn.de/web/api"
         const val MOBILE_BASE_URL = "https://app.services-bahn.de/mob"
-        private const val BAHN_USER_AGENT = "OpenBahnNavigator/1.0 (FOSS)"
+        private const val BAHN_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/155.0.0.0 Mobile Safari/537.36"
         private const val MOBILE_JOURNEY_CONTENT_TYPE =
             "application/x.db.vendo.mob.verbindungssuche.v9+json"
         private const val MOBILE_LOCATION_CONTENT_TYPE =

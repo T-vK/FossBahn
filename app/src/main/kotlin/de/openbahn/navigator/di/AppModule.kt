@@ -95,7 +95,7 @@ val appModule = module {
     viewModel { FavoritesViewModel(get(), get(), get()) }
     viewModel { StationBoardViewModel(get()) }
     viewModel { TicketsViewModel(get()) }
-    viewModel { TrackingViewModel(get(), get(), get(), get(), get(), get(), androidContext()) }
+    viewModel { TrackingViewModel(get(), get(), get(), get(), get(), androidContext()) }
     viewModel { SettingsViewModel(get()) }
     viewModel { ChangelogViewModel(get()) }
 }

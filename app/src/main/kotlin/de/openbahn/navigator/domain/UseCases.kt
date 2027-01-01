@@ -14,6 +14,7 @@ import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
 import de.openbahn.model.StopEvent
 import java.time.LocalDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -63,7 +64,7 @@ class JourneySearchUseCase(
         pagingReference: String?,
     ): JourneySearchResult {
         val result = dbClient.searchJourneys(from, to, options, whenTime, pagingReference)
-        val withDelays = dbClient.enrichJourneysWithRealtime(result.journeys, from, to)
+        val withDelays = dbClient.enrichJourneysWithRealtime(result.journeys, from, to, refreshJourneyDetails = false)
         return result.copy(journeys = withDelays)
     }
 
@@ -73,11 +74,14 @@ class JourneySearchUseCase(
     ): RatedJourney {
         OpenBahnDebugLog.d("Search", "rateJourney: ${journey.id}")
         val tripRoutes = buildTripRoutesForRating(journey)
-        return runCatching { predictionClient.rateJourney(journey, ratingOptions, tripRoutes) }
-            .onFailure { e ->
-                OpenBahnDebugLog.w("BahnVorhersage", "rateJourney threw: ${e.message}", e)
-            }
-            .getOrElse { RatedJourney(journey = journey) }
+        return try {
+            predictionClient.rateJourney(journey, ratingOptions, tripRoutes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            OpenBahnDebugLog.w("BahnVorhersage", "rateJourney failed: ${e.message}")
+            RatedJourney(journey = journey)
+        }
     }
 
     override suspend fun rateJourneys(

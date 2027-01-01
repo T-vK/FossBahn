@@ -34,10 +34,9 @@ class AppUpdateMonitor(
                         return@collectLatest
                     }
                     AppUpdateWorker.schedule(context)
-                    AppUpdateWorker.runOnce(context)
                     OpenBahnDebugLog.d(
                         TAG,
-                        "Auto-update enabled (foreground poll every ${CHECK_INTERVAL_MS / 1000}s + WorkManager every 15 min)",
+                        "Auto-update enabled (checks at most every ${CHECK_INTERVAL_MS / 60_000} min in the foreground or background)",
                     )
                     ProcessLifecycleOwner.get().lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (isActive) {
@@ -51,6 +50,6 @@ class AppUpdateMonitor(
 
     companion object {
         private const val TAG = "AppUpdate"
-        const val CHECK_INTERVAL_MS = 5_000L
+        const val CHECK_INTERVAL_MS = 15 * 60_000L
     }
 }

@@ -19,6 +19,7 @@ import de.openbahn.navigator.data.TrackedJourneyRepository
 import de.openbahn.navigator.data.TrackedJourneyWithJourney
 import de.openbahn.navigator.data.UserPreferencesRepository
 import de.openbahn.navigator.ui.util.parseJourneyDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,8 +44,8 @@ class JourneyTrackingForegroundService : Service() {
     private val notificationFormatter by lazy { TrackingNotificationFormatter(notificationStrings) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (trackingLoopJob?.isActive == true) return START_STICKY
         startForeground(NOTIFICATION_ID, buildForegroundNotification(content = null))
-        trackingLoopJob?.cancel()
         countdownTickerJob?.cancel()
         trackingLoopJob = serviceScope.launch {
             runTrackingLoop()
@@ -74,6 +75,8 @@ class JourneyTrackingForegroundService : Service() {
             updateForegroundNotification(active, departureCountdown, arrivalCountdown)
             try {
                 delayCheck.run()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 OpenBahnDebugLog.w(TAG, "tracking cycle failed: ${e.message}")
             }
@@ -123,16 +126,19 @@ class JourneyTrackingForegroundService : Service() {
         showArrivalCountdown: Boolean,
     ) {
         val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-        manager.notify(
-            NOTIFICATION_ID,
-            buildForegroundNotification(
-                notificationFormatter.format(
-                    tracked,
-                    showDepartureCountdown = showDepartureCountdown,
-                    showArrivalCountdown = showArrivalCountdown,
-                ),
-            ),
+        val content = notificationFormatter.format(
+            tracked,
+            showDepartureCountdown = showDepartureCountdown,
+            showArrivalCountdown = showArrivalCountdown,
         )
+        val paused = getKoin().get<TrackedJourneyRefreshUseCase>().liveDataPaused.value
+        val notificationContent = if (paused && content != null) {
+            val warning = StyledNotificationText(getString(R.string.tracking_live_data_paused))
+            content.copy(text = warning, lines = listOf(warning) + content.lines)
+        } else {
+            content
+        }
+        manager.notify(NOTIFICATION_ID, buildForegroundNotification(notificationContent))
     }
 
     private fun buildForegroundNotification(content: TrackingNotificationContent?): Notification {

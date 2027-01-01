@@ -1033,7 +1033,6 @@ class SearchViewModel(
                 from, to, options, whenTime, pagingReference,
             )
             val existing = if (replaceResults) emptyList() else _state.value.journeys
-            val existingIds = existing.map { it.id }.toSet()
             val generation = searchGeneration
             val isInitialArrivalSearch = options.arrivalSearch && replaceResults && pagingReference == null
             val needsArrivalRefinement = isInitialArrivalSearch && page.journeys.isNotEmpty() &&
@@ -1042,7 +1041,6 @@ class SearchViewModel(
             if (needsArrivalRefinement) {
                 publishSearchResults(
                     existing = existing,
-                    existingIds = existingIds,
                     incoming = page.journeys,
                     hiddenArrivalJourneys = emptyList(),
                     page = page,
@@ -1063,9 +1061,14 @@ class SearchViewModel(
                         initialPage = page,
                         generation = generation,
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     OpenBahnDebugLog.w("Search", "arrival refinement failed: ${e.message}")
                     _state.update { it.copy(isRefiningArrivalResults = false) }
+                    if (_state.value.showPredictions) {
+                        startPredictionsJob(_state.value.journeys, prepend = false, generation)
+                    }
                 }
                 return
             }
@@ -1081,7 +1084,6 @@ class SearchViewModel(
             }
             publishSearchResults(
                 existing = existing,
-                existingIds = existingIds,
                 incoming = incoming,
                 hiddenArrivalJourneys = hiddenArrivalJourneys,
                 page = page,
@@ -1178,10 +1180,8 @@ class SearchViewModel(
             ),
             whenTime,
         )
-        val previousIds = _state.value.journeys.map { it.id }.toSet()
         publishSearchResults(
             existing = _state.value.journeys,
-            existingIds = previousIds,
             incoming = trimmed.visible,
             hiddenArrivalJourneys = trimmed.hidden,
             page = initialPage,
@@ -1198,7 +1198,6 @@ class SearchViewModel(
 
     private fun publishSearchResults(
         existing: List<Journey>,
-        existingIds: Set<String>,
         incoming: List<Journey>,
         hiddenArrivalJourneys: List<Journey>,
         page: JourneySearchResult,
@@ -1215,16 +1214,12 @@ class SearchViewModel(
             replaceVisibleJourneys -> incoming
             else -> mergeJourneys(existing, incoming, prepend)
         }
-        val newJourneys = incoming.filter { it.id !in existingIds }
-        val keptRated = when {
-            replaceResults -> emptyList()
-            replaceVisibleJourneys -> _state.value.ratedJourneys.filter { rated ->
-                mergedJourneys.any { it.id == rated.journey.id }
-            }
-            else -> _state.value.ratedJourneys.filter { rated ->
-                mergedJourneys.any { it.id == rated.journey.id }
-            }
+        val visibleIds = mergedJourneys.mapTo(mutableSetOf()) { it.id }
+        val keptRated = if (replaceResults) emptyList() else {
+            _state.value.ratedJourneys.filter { it.journey.id in visibleIds }
         }
+        val ratedIds = keptRated.mapTo(mutableSetOf()) { it.journey.id }
+        val unratedJourneys = mergedJourneys.filterNot { it.id in ratedIds }
         logSearchOutcome(mergedJourneys.size, mergedJourneys.isEmpty() && replaceResults)
         val scrollToken = if (replaceResults && mergedJourneys.isNotEmpty()) {
             _state.value.scrollToResultsToken + 1
@@ -1252,7 +1247,7 @@ class SearchViewModel(
                 isRefiningArrivalResults = isRefiningArrivalResults,
                 isLoadingEarlier = false,
                 isLoadingLater = false,
-                predictionsLoading = _state.value.showPredictions && newJourneys.isNotEmpty(),
+                predictionsLoading = _state.value.showPredictions && unratedJourneys.isNotEmpty(),
                 info = if (mergedJourneys.isEmpty() && replaceResults) {
                     noConnectionsInfoKey(options)
                 } else {
@@ -1261,8 +1256,8 @@ class SearchViewModel(
                 scrollToResultsToken = scrollToken,
             )
         }
-        if (_state.value.showPredictions && newJourneys.isNotEmpty()) {
-            startPredictionsJob(newJourneys, prepend, generation)
+        if (_state.value.showPredictions && !isRefiningArrivalResults && unratedJourneys.isNotEmpty()) {
+            startPredictionsJob(unratedJourneys, prepend, generation)
         }
     }
 
@@ -1303,15 +1298,14 @@ class SearchViewModel(
         val options = currentRatingOptions()
         for (journey in journeys) {
             if (generation != searchGeneration) return
-            val rated = runCatching { searchUseCase.rateJourney(journey, options) }
-                .onFailure { e ->
-                    OpenBahnDebugLog.w(
-                        "Search",
-                        "prediction failed for ${journey.id}: ${e.message}",
-                        e,
-                    )
-                }
-                .getOrNull() ?: continue
+            val rated = try {
+                searchUseCase.rateJourney(journey, options)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                OpenBahnDebugLog.w("Search", "prediction failed for ${journey.id}: ${e.message}")
+                continue
+            }
             if (generation != searchGeneration) return
             _state.update { state ->
                 state.copy(
