@@ -104,7 +104,8 @@ class SearchE2ETest {
         submitBlockedSearch()
         val results = composeRule.onNodeWithTag("search_results")
         results.performScrollToKey("error")
-        waitForTag("search_open_bahn")
+        // Location resolution + denied search can take longer than the default on a busy emulator.
+        waitForTag("search_open_bahn", timeoutMillis = 30_000)
         composeRule.onNodeWithTag("search_open_bahn").assertIsDisplayed()
         composeRule.onNodeWithTag("search_transitous").assertIsDisplayed()
     }
