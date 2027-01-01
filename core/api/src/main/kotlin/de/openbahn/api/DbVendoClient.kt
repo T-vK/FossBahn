@@ -197,15 +197,14 @@ class DbVendoClient(
             "postFahrplan ${FahrplanDiagnostics.describeLocation(from)} -> " +
                 "${FahrplanDiagnostics.describeLocation(to)} anfrageZeitpunkt=$anfrageZeitpunkt",
         )
-        // Mobile first: with a matching TLS fingerprint, app.services-bahn.de accepts
-        // journey search while int.bahn.de /angebote/fahrplan often stays OPS_BLOCKED.
+        // Web API first: accepted from the app's default Android HTTP stack. The mobile
+        // edge (app.services-bahn.de) answers 452 OPS_BLOCKED for it, so it is only a fallback.
         return try {
-            postMobileFahrplan(from, to, options, whenTime, pagingReference)
-        } catch (e: DbApiBlockedException) {
-            OpenBahnDebugLog.w("DbVendo", "mobile /fahrplan blocked, trying web API")
             val body = JourneyRequestBuilder.build(from, to, options, whenTime, pagingReference)
-            val bodyText = json.encodeToString(JsonObject.serializer(), body)
-            postWebFahrplan(bodyText)
+            postWebFahrplan(json.encodeToString(JsonObject.serializer(), body))
+        } catch (e: DbApiBlockedException) {
+            OpenBahnDebugLog.w("DbVendo", "web /fahrplan blocked, trying mobile API")
+            postMobileFahrplan(from, to, options, whenTime, pagingReference)
         }
     }
 

@@ -87,7 +87,7 @@ class DbVendoJourneyIntegrationTest {
             val client = DbVendoClient(httpClient = http)
             val failure = runCatching { client.searchJourneys(hamburg, berlin) }.exceptionOrNull()
             assertTrue(failure is DbApiBlockedException)
-            assertEquals(listOf("app.services-bahn.de", "int.bahn.de"), hosts)
+            assertEquals(listOf("int.bahn.de", "app.services-bahn.de"), hosts)
         } finally {
             http.close()
         }
@@ -230,15 +230,15 @@ class DbVendoJourneyIntegrationTest {
     }
 
     @Test
-    fun searchJourneys_usesMobileApiFirst() = runTest {
+    fun searchJourneys_usesWebApiFirst() = runTest {
         val engine = MockEngine { request ->
             when {
-                request.url.host.contains("app.services-bahn.de") -> respond(
+                request.url.host.contains("int.bahn.de") -> respond(
                     content = journeyJson,
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/json"),
                 )
-                request.url.host.contains("int.bahn.de") -> error("web API should not be called when mobile succeeds")
+                request.url.host.contains("app.services-bahn.de") -> error("mobile API should not be called when web succeeds")
                 else -> error("Unexpected host: ${request.url.host}")
             }
         }
@@ -249,7 +249,7 @@ class DbVendoJourneyIntegrationTest {
             }
         }
         val journeys = DbVendoClient(httpClient = http).searchJourneys(hamburg, berlin).journeys
-        assertTrue(journeys.isNotEmpty(), "expected mobile API to return journeys")
+        assertTrue(journeys.isNotEmpty(), "expected web API to return journeys")
     }
 
     @Test

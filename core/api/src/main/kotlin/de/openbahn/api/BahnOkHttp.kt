@@ -3,7 +3,6 @@ package de.openbahn.api
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.google.net.cronet.okhttptransport.CronetInterceptor
 import de.openbahn.api.debug.BahnHttpDiagnostics
 import de.openbahn.api.debug.OpenBahnDebugLog
 import okhttp3.CipherSuite
@@ -106,24 +105,13 @@ internal object BahnOkHttp {
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(35, TimeUnit.SECONDS)
 
-        val context = BahnTls.appContextOrNull()
-        if (context != null) {
-            val cronet = BahnCronet.engineOrNull(context)
-            if (cronet != null) {
-                // Observe the request after the content headers are finalized.
-                builder.addInterceptor(PreserveContentTypeInterceptor())
-                val transport = cronet.versionString.substringBefore('@')
-                builder.addInterceptor(BahnHttpDiagnostics(transport) { networkType(context) })
-                builder.addInterceptor(CronetInterceptor.newBuilder(cronet).build())
-                OpenBahnDebugLog.d("BahnTls", "OkHttp using Cronet transport (Chromium TLS)")
-                return builder.build()
-            }
-            // Do not wrap SSLSocket / force HTTP/1.1 — that makes Conscrypt look even less
-            // like a normal Android app and stays OPS_BLOCKED.
-            OpenBahnDebugLog.w(
-                "BahnTls",
-                "Cronet missing; using platform OkHttp/Conscrypt (likely OPS_BLOCKED on Bahn)",
-            )
+        // Observe the request after the content headers are finalized (all transports).
+        builder.addInterceptor(PreserveContentTypeInterceptor())
+
+        // Plain Android OkHttp/Conscrypt: accepted by int.bahn.de. Chromium Cronet is
+        // classified as OPS_BLOCKED by the Bahn gateway on both API hosts (verified on
+        // an API 30 emulator, 2026-01-01), so it must not be used.
+        BahnTls.appContextOrNull()?.let { context ->
             return builder.addInterceptor(BahnHttpDiagnostics("OkHttp/Android") { networkType(context) }).build()
         }
 

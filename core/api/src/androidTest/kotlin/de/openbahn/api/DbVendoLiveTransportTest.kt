@@ -14,13 +14,13 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * Device/emulator live check that Cronet TLS can reach Bahn journey search.
+ * Device/emulator live check that the default Android transport reaches Bahn journey search.
  *
  * ./gradlew :core:api:connectedDebugAndroidTest \
- *   -Pandroid.testInstrumentationRunnerArguments.class=de.openbahn.api.DbVendoCronetLiveTest
+ *   -Pandroid.testInstrumentationRunnerArguments.class=de.openbahn.api.DbVendoLiveTransportTest
  */
 @RunWith(AndroidJUnit4::class)
-class DbVendoCronetLiveTest {
+class DbVendoLiveTransportTest {
     @Before
     fun installTls() {
         OpenBahnDebugLog.isEnabled = true
@@ -44,7 +44,7 @@ class DbVendoCronetLiveTest {
             .withSecond(0).withNano(0)
         val result = client.searchJourneys(from, to, JourneySearchOptions(), whenTime)
         assertTrue(
-            "expected journeys, got ${result.journeys.size} (Cronet/TLS still blocked?)",
+            "expected journeys, got ${result.journeys.size} (transport blocked?)",
             result.journeys.isNotEmpty(),
         )
     }
