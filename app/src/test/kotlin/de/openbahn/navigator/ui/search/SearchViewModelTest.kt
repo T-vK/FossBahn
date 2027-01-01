@@ -1,8 +1,10 @@
 package de.openbahn.navigator.ui.search
 
 import de.openbahn.api.DbApiBlockedException
+import de.openbahn.api.TransitousClient
 import de.openbahn.api.haltIdForCoordinates
 import de.openbahn.model.Journey
+import de.openbahn.model.JourneySource
 import de.openbahn.model.JourneySearchOptions
 import de.openbahn.model.JourneySearchResult
 import de.openbahn.model.Leg
@@ -79,6 +81,7 @@ class SearchViewModelTest {
     @BeforeEach
     fun setup() {
         Dispatchers.setMain(dispatcher)
+        every { userPreferences.automaticTransitousFallback } returns flowOf(true)
         every { userPreferences.onboardingCompleted } returns MutableStateFlow(true)
         every { locationHistory.observeRecent() } returns flowOf(emptyList())
         every { locationHistory.observeFavoriteLocations() } returns flowOf(emptyList())
@@ -118,7 +121,7 @@ class SearchViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel() = SearchViewModel(
+    private fun createViewModel(transitous: TransitousClient? = null) = SearchViewModel(
         searchRepository,
         trackingRepository,
         locationHistory,
@@ -127,7 +130,57 @@ class SearchViewModelTest {
         pendingSearch,
         deviceLocation,
         appContext,
+        transitous = transitous,
     )
+
+    @Test
+    fun blockedSearchAutomaticallyUsesTransitousOnceForPublicStops() = runTest(dispatcher) {
+        val transitous = mockk<TransitousClient>()
+        val origin = berlin.copy(latitude = 52.525, longitude = 13.369)
+        val destination = munich.copy(latitude = 48.14, longitude = 11.56)
+        val requestedTime = LocalDateTime.of(2027, 1, 1, 20, 7)
+        val alternative = sampleJourney.copy(source = JourneySource.TRANSITOUS)
+        coEvery {
+            searchRepository.searchJourneys(any(), any(), any(), any(), any())
+        } throws DbApiBlockedException("HTTP 403")
+        coEvery {
+            transitous.search(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns listOf(alternative)
+
+        val viewModel = createViewModel(transitous)
+        viewModel.selectFrom(origin)
+        viewModel.selectTo(destination)
+        viewModel.setWhen(requestedTime, arrivalSearch = true)
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertEquals(listOf(alternative), viewModel.state.value.journeys)
+        assertTrue(viewModel.state.value.usingTransitous)
+        assertNull(viewModel.state.value.error)
+        coVerify(exactly = 1) {
+            transitous.search(
+                52.525 to 13.369, 48.14 to 11.56, berlin.name, munich.name,
+                requestedTime, true, null, null,
+            )
+        }
+    }
+
+    @Test
+    fun blockedSearchWithAddressWaitsForExplicitTransitousSearch() = runTest(dispatcher) {
+        val transitous = mockk<TransitousClient>()
+        coEvery {
+            searchRepository.searchJourneys(any(), any(), any(), any(), any())
+        } throws DbApiBlockedException("HTTP 403")
+        val viewModel = createViewModel(transitous)
+        viewModel.selectFrom(berlin.copy(type = LocationType.ADDRESS, latitude = 52.525, longitude = 13.369))
+        viewModel.selectTo(munich.copy(latitude = 48.14, longitude = 11.56))
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertEquals("error_api_blocked", viewModel.state.value.error)
+        assertTrue(viewModel.state.value.transitousAvailable)
+        coVerify(exactly = 0) { transitous.search(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
 
     @Test
     fun search_showsJourneyResults() = runTest(dispatcher) {

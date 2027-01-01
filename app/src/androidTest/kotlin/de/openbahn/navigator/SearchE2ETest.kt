@@ -1,6 +1,8 @@
 package de.openbahn.navigator
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -68,6 +70,7 @@ class SearchE2ETest {
 
     @Test
     fun blockedTimetableSearchOffersRecoveryActions() {
+        setAutomaticFallback(enabled = false)
         submitBlockedSearch()
         val results = composeRule.onNodeWithTag("search_results")
         results.performScrollToKey("error")
@@ -80,10 +83,8 @@ class SearchE2ETest {
     @Test
     fun blockedTimetableSearchReturnsLiveTransitousJourneys() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("runLiveTransitousE2e") == "true")
+        setAutomaticFallback(enabled = true)
         submitBlockedSearch()
-        val results = composeRule.onNodeWithTag("search_results")
-        results.performScrollToKey("error")
-        composeRule.onNodeWithTag("search_transitous").performClick()
         waitForTag("transitous_source", timeoutMillis = 25_000)
         composeRule.waitUntil(25_000) {
             scrollToJourneyCardIfNeeded()
@@ -99,7 +100,15 @@ class SearchE2ETest {
         waitForTag("location_suggestion_8002549")
         composeRule.onNodeWithTag("location_suggestion_8002549").performClick()
         composeRule.onNodeWithTag("search_button").performClick()
-        waitForTag("search_transitous")
+    }
+
+    private fun setAutomaticFallback(enabled: Boolean) {
+        val toggle = composeRule.onNodeWithTag("search_automatic_transitous")
+        composeRule.onNodeWithTag("search_results").performScrollToKey("search_button")
+        val enabledBefore = runCatching { toggle.assertIsOn() }.isSuccess
+        if (enabledBefore != enabled) toggle.performClick()
+        if (enabled) toggle.assertIsOn() else toggle.assertIsOff()
+        composeRule.onNodeWithTag("search_results").performScrollToKey("from_field")
     }
 
     @Test

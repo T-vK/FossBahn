@@ -9,14 +9,17 @@ import de.openbahn.api.DbParseException
 import de.openbahn.api.JourneySearchTime
 import de.openbahn.api.debug.OpenBahnDebugLog
 import de.openbahn.api.TransitousClient
+import de.openbahn.api.TransitousHttpException
 import de.openbahn.api.coordinatesFromHaltId
 import de.openbahn.api.haltIdForJourney
+import de.openbahn.api.locationTypeFromHaltId
 import de.openbahn.model.AccessibilityFilter
 import de.openbahn.model.RoutingMode
 import de.openbahn.model.Journey
 import de.openbahn.model.JourneySearchResult
 import de.openbahn.model.JourneySearchOptions
 import de.openbahn.model.Location
+import de.openbahn.model.LocationType
 import de.openbahn.model.OnTimeToleranceSettings
 import de.openbahn.model.RatedJourney
 import de.openbahn.model.TransportProduct
@@ -97,6 +100,7 @@ data class SearchUiState(
     val info: String? = null,
     val showPredictions: Boolean = true,
     val transitousAvailable: Boolean = false,
+    val automaticTransitousFallback: Boolean = false,
     val usingTransitous: Boolean = false,
     val locale: String = "de",
     val hasSearched: Boolean = false,
@@ -134,6 +138,11 @@ class SearchViewModel(
     private var searchGeneration: Long = 0L
 
     init {
+        viewModelScope.launch {
+            userPreferences.automaticTransitousFallback.collect { enabled ->
+                _state.update { it.copy(automaticTransitousFallback = enabled) }
+            }
+        }
         viewModelScope.launch {
             userPreferences.onboardingCompleted.collect { done ->
                 _state.update { it.copy(showOnboarding = !done) }
@@ -421,48 +430,73 @@ class SearchViewModel(
 
     fun search() = startSearch()
 
+    fun setAutomaticTransitousFallback(enabled: Boolean) {
+        _state.update { it.copy(automaticTransitousFallback = enabled) }
+        viewModelScope.launch { userPreferences.setAutomaticTransitousFallback(enabled) }
+    }
+
     fun searchWithTransitous() {
         val current = _state.value
         if (!current.transitousAvailable || searchJob?.isActive == true || !canSearchWithTransitous(current)) return
-        val client = transitous ?: return
-        val from = current.from ?: return
-        val to = current.to ?: return
-        val origin = fallbackCoordinates(from) ?: return
-        val destination = fallbackCoordinates(to) ?: return
-        val options = current.options
         searchJob = viewModelScope.launch {
             refreshNowTime()
             val time = if (current.useNow) JourneySearchTime.nowBerlin() else current.departureTime
-            _state.update { it.copy(isLoading = true, error = null, info = null, usingTransitous = true) }
-            try {
-                val journeys = client.search(
-                    from = origin,
-                    to = destination,
-                    fromName = from.name,
-                    toName = to.name,
-                    time = time,
-                    arriveBy = options.arrivalSearch,
-                    maxTransfers = if (options.directOnly) 0 else options.maxTransfers,
-                    minTransferMinutes = options.minTransferMinutes,
-                )
-                OpenBahnDebugLog.d("Transitous", "Search returned ${journeys.size} itineraries")
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        transitousAvailable = false,
-                        journeys = journeys,
-                        info = "info_no_connections".takeIf { journeys.isEmpty() },
-                        scrollToResultsToken = it.scrollToResultsToken + 1,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                OpenBahnDebugLog.w("Transitous", "Search failed (${e.javaClass.simpleName})")
-                _state.update { it.copy(isLoading = false, error = "error_transitous") }
-            }
+            requestTransitous(current, time, automatic = false)
         }
     }
+
+    private suspend fun requestTransitous(
+        request: SearchUiState,
+        time: LocalDateTime,
+        automatic: Boolean,
+    ) {
+        val client = checkNotNull(transitous)
+        val from = checkNotNull(request.from)
+        val to = checkNotNull(request.to)
+        val origin = checkNotNull(fallbackCoordinates(from))
+        val destination = checkNotNull(fallbackCoordinates(to))
+        val options = request.options
+        val started = System.nanoTime()
+        OpenBahnDebugLog.d("Transitous", "Search started after DB denial (automatic=$automatic, arriveBy=${options.arrivalSearch})")
+        _state.update { it.copy(isLoading = true, error = null, info = null, usingTransitous = true) }
+        try {
+            val journeys = client.search(
+                from = origin,
+                to = destination,
+                fromName = from.name,
+                toName = to.name,
+                time = time,
+                arriveBy = options.arrivalSearch,
+                maxTransfers = if (options.directOnly) 0 else options.maxTransfers,
+                minTransferMinutes = options.minTransferMinutes,
+            )
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            OpenBahnDebugLog.d("Transitous", "Search returned ${journeys.size} itineraries (elapsedMs=$elapsedMs)")
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    transitousAvailable = false,
+                    journeys = journeys,
+                    info = "info_no_connections".takeIf { journeys.isEmpty() },
+                    scrollToResultsToken = it.scrollToResultsToken + 1,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val reason = if (e is TransitousHttpException) "HTTP ${e.status}" else e.javaClass.simpleName
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            OpenBahnDebugLog.w("Transitous", "Search failed ($reason, elapsedMs=$elapsedMs)")
+            _state.update { it.copy(isLoading = false, error = "error_transitous") }
+        }
+    }
+
+    private fun allowsAutomaticTransitous(state: SearchUiState): Boolean =
+        state.automaticTransitousFallback && !state.needsGps && isPublicStop(state.from) && isPublicStop(state.to)
+
+    private fun isPublicStop(location: Location?): Boolean =
+        location != null && locationTypeFromHaltId(location.id) != LocationType.ADDRESS &&
+            (location.type == LocationType.STATION || location.type == LocationType.STOP)
 
     fun canSearchWithTransitous(state: SearchUiState): Boolean {
         val options = state.options
@@ -1019,16 +1053,17 @@ class SearchViewModel(
         replaceResults: Boolean,
         prepend: Boolean = false,
     ) {
+        val options = searchOptionsWithVia()
+        val whenTime = if (pagingReference != null) {
+            lastSearchTime ?: _state.value.departureTime
+        } else {
+            refreshNowTime()
+            val current = _state.value
+            (if (current.useNow) JourneySearchTime.nowBerlin() else current.departureTime)
+                .also { lastSearchTime = it }
+        }
+        val request = _state.value.copy(from = from, to = to, options = options)
         try {
-            val options = searchOptionsWithVia()
-            val whenTime = if (pagingReference != null) {
-                lastSearchTime ?: _state.value.departureTime
-            } else {
-                refreshNowTime()
-                val current = _state.value
-                (if (current.useNow) JourneySearchTime.nowBerlin() else current.departureTime)
-                    .also { lastSearchTime = it }
-            }
             val page = searchUseCase.searchJourneys(
                 from, to, options, whenTime, pagingReference,
             )
@@ -1095,7 +1130,23 @@ class SearchViewModel(
                 generation = generation,
                 isRefiningArrivalResults = false,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: DbApiBlockedException) {
+            val current = _state.value
+            val canOfferFallback = replaceResults && pagingReference == null && current.from == from &&
+                current.to == to && canSearchWithTransitous(request) && canSearchWithTransitous(current)
+            val useFallback = canOfferFallback && current.automaticTransitousFallback &&
+                allowsAutomaticTransitous(request)
+            OpenBahnDebugLog.w(
+                "Search",
+                "DB timetable denied; Transitous available=$canOfferFallback automatic=$useFallback",
+            )
+            if (useFallback) {
+                _state.update { it.copy(transitousAvailable = true) }
+                requestTransitous(request, whenTime, automatic = true)
+                return
+            }
             _state.update {
                 it.copy(
                     isLoading = false,
@@ -1103,7 +1154,7 @@ class SearchViewModel(
                     isLoadingEarlier = false,
                     isLoadingLater = false,
                     error = "error_api_blocked",
-                    transitousAvailable = replaceResults && pagingReference == null && canSearchWithTransitous(it),
+                    transitousAvailable = canOfferFallback,
                 )
             }
         } catch (e: DbParseException) {

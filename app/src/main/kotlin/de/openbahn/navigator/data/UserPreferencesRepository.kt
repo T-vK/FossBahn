@@ -29,6 +29,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     val favoritesOnStartup: Flow<Boolean> = dataStore.data.map { it[KEY_FAVORITES_ON_STARTUP] ?: false }
 
+    val automaticTransitousFallback: Flow<Boolean> = dataStore.data.map {
+        it[KEY_AUTOMATIC_TRANSITOUS_FALLBACK] ?: true
+    }
+
+    suspend fun setAutomaticTransitousFallback(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTOMATIC_TRANSITOUS_FALLBACK] = enabled }
+    }
+
     val externalMapProvider: Flow<ExternalMapProvider> = dataStore.data.map { prefs ->
         ExternalMapProvider.entries.firstOrNull { it.name == prefs[KEY_EXTERNAL_MAP_PROVIDER] }
             ?: ExternalMapProvider.GOOGLE_MAPS
@@ -188,6 +196,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     companion object {
         private val KEY_FAVORITES_ON_STARTUP = booleanPreferencesKey("favorites_on_startup")
+        private val KEY_AUTOMATIC_TRANSITOUS_FALLBACK = booleanPreferencesKey("automatic_transitous_fallback")
         private val KEY_EXTERNAL_MAP_PROVIDER = stringPreferencesKey("external_map_provider")
         private val KEY_ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         private val KEY_DTICKET_CONNECTIONS_ONLY = booleanPreferencesKey("dticket_filter_default")

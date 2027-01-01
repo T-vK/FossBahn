@@ -311,4 +311,7 @@
     <string name="error_transitous">Die Suche bei Transitous ist fehlgeschlagen. Versuche es erneut oder öffne die Suche auf bahn.de.</string>
     <string name="tracking_live_data_paused">DB-Echtzeitupdates sind pausiert. Zeiten und Gleise können veraltet sein.</string>
     <string name="search_predictions_paused">Live-Prognosen sind pausiert. Es werden Schätzungen angezeigt.</string>
+    <string name="search_automatic_transitous">Transitous verwenden, wenn DB eine Haltestellensuche ablehnt</string>
+    <string name="search_automatic_transitous_disclosure">Bei Bedarf werden die Koordinaten der Haltestellen und die Suchzeit an Transitous gesendet.</string>
+    <string name="search_transitous_loading">DB hat die Anfrage abgelehnt. Suche mit Transitous …</string>
 </resources>

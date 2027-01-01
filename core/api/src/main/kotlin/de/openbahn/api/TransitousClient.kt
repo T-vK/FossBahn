@@ -22,7 +22,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
-/** Independent, explicitly requested journey search using the public MOTIS API. */
+class TransitousHttpException(val status: Int) : IOException("Transitous HTTP $status")
+
+/** Independent journey search using the public MOTIS API. */
 class TransitousClient(
     private val version: String,
     private val httpClient: HttpClient = HttpClient(OkHttp) {
@@ -50,7 +52,7 @@ class TransitousClient(
             maxTransfers?.let { parameter("maxTransfers", it) }
             minTransferMinutes?.let { parameter("minTransferTime", it) }
         }
-        if (!response.status.isSuccess()) throw IOException("Transitous HTTP ${response.status.value}")
+        if (!response.status.isSuccess()) throw TransitousHttpException(response.status.value)
         return json.decodeFromString<Plan>(response.bodyAsText()).itineraries.map { itinerary ->
             val legs = itinerary.legs.mapIndexed { index, leg ->
                 leg.toJourneyLeg(

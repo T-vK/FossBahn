@@ -37,6 +37,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,6 +69,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -467,16 +470,48 @@ fun SearchScreen(
                 )
             }
             item(key = "search_button") {
-                Button(
-                    onClick = ::submitSearch,
-                    modifier = Modifier.fillMaxWidth().testTag("search_button"),
-                    enabled = !state.isLoading && state.locationStatus != "location_waiting",
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                    Text(
-                        stringResource(R.string.search_connections),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("search_automatic_transitous")
+                            .toggleable(
+                                value = state.automaticTransitousFallback,
+                                enabled = !state.isLoading,
+                                role = Role.Switch,
+                                onValueChange = viewModel::setAutomaticTransitousFallback,
+                            )
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                stringResource(R.string.search_automatic_transitous),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (state.automaticTransitousFallback) {
+                                Text(
+                                    stringResource(R.string.search_automatic_transitous_disclosure),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = state.automaticTransitousFallback,
+                            onCheckedChange = null,
+                            enabled = !state.isLoading,
+                        )
+                    }
+                    Button(
+                        onClick = ::submitSearch,
+                        modifier = Modifier.fillMaxWidth().testTag("search_button"),
+                        enabled = !state.isLoading && state.locationStatus != "location_waiting",
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                        Text(
+                            stringResource(R.string.search_connections),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
                 }
             }
             if (state.from != null && state.to != null && state.hasSearched) {
@@ -546,7 +581,16 @@ fun SearchScreen(
                 }
             }
             if (state.usingTransitous) {
-                item(key = "transitous_source") { TransitousAttribution() }
+                if (state.isLoading) {
+                    item(key = "transitous_loading") {
+                        Text(
+                            stringResource(R.string.search_transitous_loading),
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                } else if (state.error == null) {
+                    item(key = "transitous_source") { TransitousAttribution() }
+                }
             }
             if (showLiveDataPause || showPredictionPause) {
                 item(key = "optional_requests_paused") {

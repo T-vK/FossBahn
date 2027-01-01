@@ -311,4 +311,7 @@
     <string name="error_transitous">Transitous couldn’t complete the search. Try again or open the search on bahn.de.</string>
     <string name="tracking_live_data_paused">DB live updates are paused. Times and platforms may be out of date.</string>
     <string name="search_predictions_paused">Live predictions are paused. Showing estimates.</string>
+    <string name="search_automatic_transitous">Use Transitous if DB refuses a stop-to-stop search</string>
+    <string name="search_automatic_transitous_disclosure">Sends the public stop coordinates and search time to Transitous when needed.</string>
+    <string name="search_transitous_loading">DB refused the request. Searching with Transitous…</string>
 </resources>
