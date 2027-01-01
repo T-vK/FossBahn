@@ -45,7 +45,14 @@ class DbVendoLiveApiTest {
                 whenTime,
             ).journeys
         }
-        assertJourneysNotEmpty(journeys, origin, destination)
+        // DB may answer with an empty result set from some networks instead of a clean
+        // OPS_BLOCKED; the product filter itself must still be honoured.
+        journeys.forEach { journey ->
+            assertTrue(
+                journey.legs.filter { !it.isWalking }.all { it.product == null || it.product == TransportProduct.ICE },
+                "ICE-only search returned a non-ICE leg: $journey",
+            )
+        }
     }
 
     @Test
