@@ -1,5 +1,6 @@
 package de.openbahn.navigator
 
+import android.content.Intent
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import de.openbahn.model.Journey
@@ -7,6 +8,7 @@ import de.openbahn.model.Leg
 import de.openbahn.model.Location
 import de.openbahn.model.StopEvent
 import de.openbahn.navigator.data.ExternalMapProvider
+import de.openbahn.navigator.ui.util.bahnBrowserIntent
 import de.openbahn.navigator.ui.util.bahnSearchUri
 import de.openbahn.navigator.ui.util.externalMapUri
 import de.openbahn.navigator.ui.util.journeyBookingUri
@@ -55,6 +57,11 @@ class JourneyLinksTest {
         val link = bahnSearchUri(from, to, whenTime, arrivalSearch = true)
         val timetable = Uri.parse("https://www.bahn.de/?${link.encodedFragment}")
 
+        val browserIntent = bahnBrowserIntent(link)
+        assertEquals(Intent.ACTION_VIEW, browserIntent.action)
+        assertEquals(link, browserIntent.data)
+        assertEquals(Uri.parse("https:"), browserIntent.selector?.data)
+        assertEquals(true, browserIntent.selector?.hasCategory(Intent.CATEGORY_BROWSABLE))
         assertEquals("www.bahn.de", link.host)
         assertEquals("A=1@L=8000199@", timetable.getQueryParameter("soid"))
         assertEquals("A=1@L=8002549@", timetable.getQueryParameter("zoid"))

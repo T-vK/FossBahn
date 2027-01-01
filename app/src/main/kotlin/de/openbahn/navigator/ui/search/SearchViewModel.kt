@@ -430,6 +430,13 @@ class SearchViewModel(
 
     fun search() = startSearch()
 
+    /** Resolve the browser handoff locally so an API denial cannot prevent it. */
+    suspend fun resolveBrowserStops(request: SearchUiState): Pair<Location, Location>? = withContext(Dispatchers.Default) {
+        val from = request.from ?: stationIndex.resolveExact(request.fromQuery) ?: return@withContext null
+        val to = request.to ?: stationIndex.resolveExact(request.toQuery) ?: return@withContext null
+        from to to
+    }
+
     fun setAutomaticTransitousFallback(enabled: Boolean) {
         _state.update { it.copy(automaticTransitousFallback = enabled) }
         viewModelScope.launch { userPreferences.setAutomaticTransitousFallback(enabled) }
@@ -498,14 +505,22 @@ class SearchViewModel(
         location != null && locationTypeFromHaltId(location.id) != LocationType.ADDRESS &&
             (location.type == LocationType.STATION || location.type == LocationType.STOP)
 
-    fun canSearchWithTransitous(state: SearchUiState): Boolean {
+    fun canSearchWithTransitous(state: SearchUiState): Boolean = transitousUnavailableReason(state) == null
+
+    private fun transitousUnavailableReason(state: SearchUiState): String? {
         val options = state.options
-        return transitous != null && fallbackCoordinates(state.from) != null &&
-            fallbackCoordinates(state.to) != null && state.viaStops.none { it.query.isNotBlank() || it.usesGps } &&
-            options.viaStops.isEmpty() && options.products == TransportProduct.ALL &&
-            options.accessibility == AccessibilityFilter.NONE && options.routingMode == RoutingMode.STANDARD &&
-            !options.deutschlandTicketConnectionsOnly &&
-            !options.bikeCarriage && !options.firstClass && !options.fastRoutesOnly
+        return when {
+            transitous == null -> "provider_missing"
+            fallbackCoordinates(state.from) == null -> "origin_coordinates_missing"
+            fallbackCoordinates(state.to) == null -> "destination_coordinates_missing"
+            state.viaStops.any { it.query.isNotBlank() || it.usesGps } || options.viaStops.isNotEmpty() -> "via_stops"
+            options.deutschlandTicketConnectionsOnly -> "deutschlandticket_only"
+            options.products != TransportProduct.ALL -> "transport_products"
+            options.accessibility != AccessibilityFilter.NONE || options.routingMode != RoutingMode.STANDARD ->
+                "accessibility_or_routing"
+            options.bikeCarriage || options.firstClass || options.fastRoutesOnly -> "journey_filters"
+            else -> null
+        }
     }
 
     private fun fallbackCoordinates(location: Location?): Pair<Double, Double>? {
@@ -1134,13 +1149,23 @@ class SearchViewModel(
             throw e
         } catch (e: DbApiBlockedException) {
             val current = _state.value
-            val canOfferFallback = replaceResults && pagingReference == null && current.from == from &&
-                current.to == to && canSearchWithTransitous(request) && canSearchWithTransitous(current)
-            val useFallback = canOfferFallback && current.automaticTransitousFallback &&
-                allowsAutomaticTransitous(request)
+            val unavailableReason = when {
+                !replaceResults || pagingReference != null -> "paging"
+                current.from != from || current.to != to -> "route_changed"
+                else -> transitousUnavailableReason(request) ?: transitousUnavailableReason(current)
+            }
+            val canOfferFallback = unavailableReason == null
+            val automaticSkipped = when {
+                unavailableReason != null -> unavailableReason
+                !current.automaticTransitousFallback || !request.automaticTransitousFallback -> "automatic_disabled"
+                !allowsAutomaticTransitous(request) -> "private_location_requires_tap"
+                else -> null
+            }
+            val useFallback = automaticSkipped == null
             OpenBahnDebugLog.w(
                 "Search",
-                "DB timetable denied; Transitous available=$canOfferFallback automatic=$useFallback",
+                "DB timetable denied; Transitous available=$canOfferFallback automatic=$useFallback" +
+                    (automaticSkipped?.let { " reason=$it" } ?: ""),
             )
             if (useFallback) {
                 _state.update { it.copy(transitousAvailable = true) }

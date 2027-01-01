@@ -1,5 +1,6 @@
 package de.openbahn.navigator.ui.util
 
+import android.content.Intent
 import android.net.Uri
 import de.openbahn.api.haltIdForJourney
 import de.openbahn.api.locationTypeFromHaltId
@@ -45,6 +46,12 @@ internal fun bahnSearchUri(
     if (from == null || to == null) return Uri.parse("https://www.bahn.de/")
     return timetableUri(from.name, from.haltIdForJourney(), to.name, to.haltIdForJourney(), whenTime, arrivalSearch)
 }
+
+/** Resolve a general HTTPS browser, even when a native app handles bahn.de links. */
+internal fun bahnBrowserIntent(uri: Uri): Intent =
+    Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).apply {
+        selector = Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE)
+    }
 
 private fun timetableUri(
     fromName: String,

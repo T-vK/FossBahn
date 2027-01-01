@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -75,6 +76,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.openbahn.api.BahnVorhersageClient
 import de.openbahn.api.DbVendoClient
+import de.openbahn.api.JourneySearchTime
+import de.openbahn.api.debug.OpenBahnDebugLog
+import de.openbahn.model.JourneySearchOptions
 import de.openbahn.model.JourneySource
 import de.openbahn.model.Location
 import de.openbahn.model.RatedJourney
@@ -87,8 +91,10 @@ import de.openbahn.navigator.ui.components.ErrorBanner
 import de.openbahn.navigator.ui.components.JourneyCard
 import de.openbahn.navigator.ui.components.LoadingIndicator
 import de.openbahn.navigator.data.stableKey
+import de.openbahn.navigator.ui.util.bahnBrowserIntent
 import de.openbahn.navigator.ui.util.bahnSearchUri
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.text.DateFormat
@@ -111,6 +117,7 @@ fun SearchScreen(
         state.showPredictions && predictionsPaused
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val dismissKeyboard = rememberDismissSearchKeyboard()
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -134,6 +141,28 @@ fun SearchScreen(
             )
         } else {
             viewModel.search()
+        }
+    }
+
+    fun submitBrowserSearch() {
+        dismissKeyboard()
+        val request = state
+        val whenTime = if (request.useNow) JourneySearchTime.nowBerlin() else request.departureTime
+        scope.launch {
+            val stops = viewModel.resolveBrowserStops(request)
+            if (stops == null) {
+                Toast.makeText(context, R.string.search_browser_choose_stops, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val (from, to) = stops
+            val uri = bahnSearchUri(from, to, whenTime, request.options.arrivalSearch)
+            try {
+                context.startActivity(bahnBrowserIntent(uri))
+                OpenBahnDebugLog.d("Search", "Opened bahn.de in the browser (arriveBy=${request.options.arrivalSearch})")
+            } catch (_: ActivityNotFoundException) {
+                OpenBahnDebugLog.w("Search", "Could not open bahn.de: no HTTPS browser")
+                Toast.makeText(context, R.string.error_no_browser, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -512,6 +541,26 @@ fun SearchScreen(
                             modifier = Modifier.padding(start = 8.dp),
                         )
                     }
+                    OutlinedButton(
+                        onClick = ::submitBrowserSearch,
+                        modifier = Modifier.fillMaxWidth().testTag("search_bahn_direct"),
+                        enabled = !state.isLoading && state.locationStatus != "location_waiting",
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null)
+                        Text(
+                            stringResource(R.string.search_open_bahn),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    val neutralOptions = JourneySearchOptions(locale = state.options.locale)
+                    if (state.options.copy(arrivalSearch = false, departureTime = null) != neutralOptions ||
+                        state.viaStops.any { it.query.isNotBlank() || it.usesGps }
+                    ) {
+                        Text(
+                            stringResource(R.string.search_browser_review_filters),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
             if (state.from != null && state.to != null && state.hasSearched) {
@@ -547,16 +596,7 @@ fun SearchScreen(
                         }
                         if (key == "error_api_blocked" || key == "error_transitous") {
                             OutlinedButton(
-                                onClick = {
-                                    val uri = bahnSearchUri(
-                                        state.from, state.to, state.departureTime, state.options.arrivalSearch,
-                                    )
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                    } catch (_: ActivityNotFoundException) {
-                                        Toast.makeText(context, R.string.error_no_browser, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                onClick = ::submitBrowserSearch,
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("search_open_bahn"),
                             ) {
                                 Icon(Icons.Default.OpenInBrowser, contentDescription = null)

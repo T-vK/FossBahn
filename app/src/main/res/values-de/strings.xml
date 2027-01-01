@@ -314,4 +314,6 @@
     <string name="search_automatic_transitous">Transitous verwenden, wenn DB eine Haltestellensuche ablehnt</string>
     <string name="search_automatic_transitous_disclosure">Bei Bedarf werden die Koordinaten der Haltestellen und die Suchzeit an Transitous gesendet.</string>
     <string name="search_transitous_loading">DB hat die Anfrage abgelehnt. Suche mit Transitous …</string>
+    <string name="search_browser_choose_stops">Wähle Start und Ziel für die Suche auf bahn.de.</string>
+    <string name="search_browser_review_filters">Prüfe deine Filter und Zwischenhalte auf bahn.de.</string>
 </resources>

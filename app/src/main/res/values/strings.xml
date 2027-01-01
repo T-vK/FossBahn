@@ -314,4 +314,6 @@
     <string name="search_automatic_transitous">Use Transitous if DB refuses a stop-to-stop search</string>
     <string name="search_automatic_transitous_disclosure">Sends the public stop coordinates and search time to Transitous when needed.</string>
     <string name="search_transitous_loading">DB refused the request. Searching with Transitous…</string>
+    <string name="search_browser_choose_stops">Choose a start and destination to search on bahn.de.</string>
+    <string name="search_browser_review_filters">Check your filters and via stops on bahn.de.</string>
 </resources>

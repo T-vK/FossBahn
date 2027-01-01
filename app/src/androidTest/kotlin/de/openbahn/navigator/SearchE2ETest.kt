@@ -1,5 +1,8 @@
 package de.openbahn.navigator
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -14,10 +17,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * UI e2e with a **fake** [de.openbahn.navigator.ui.search.FakeJourneySearchRepository]
@@ -69,6 +74,31 @@ class SearchE2ETest {
     }
 
     @Test
+    fun searchOnBahnDeOpensBrowserWithoutSubmittingNativeSearch() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val captured = AtomicReference<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW || intent.data?.host != "www.bahn.de") return null
+                captured.set(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            selectKielToHamburg()
+            composeRule.onNodeWithTag("search_results").performScrollToKey("search_button")
+            composeRule.onNodeWithTag("search_bahn_direct").performClick()
+            composeRule.waitUntil(10_000) { captured.get() != null }
+            assertEquals("/buchung/fahrplan/suche", captured.get().data?.path)
+            assertEquals("https:", captured.get().selector?.dataString)
+            composeRule.onNodeWithTag("search_transitous").assertDoesNotExist()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
     fun blockedTimetableSearchOffersRecoveryActions() {
         setAutomaticFallback(enabled = false)
         submitBlockedSearch()
@@ -93,13 +123,17 @@ class SearchE2ETest {
     }
 
     private fun submitBlockedSearch() {
+        selectKielToHamburg()
+        composeRule.onNodeWithTag("search_button").performClick()
+    }
+
+    private fun selectKielToHamburg() {
         composeRule.onNodeWithTag("search_from").performTextInput("Kiel Hbf")
         waitForTag("location_suggestion_8000199")
         composeRule.onNodeWithTag("location_suggestion_8000199").performClick()
         composeRule.onNodeWithTag("search_to").performTextInput("Hamburg Hbf")
         waitForTag("location_suggestion_8002549")
         composeRule.onNodeWithTag("location_suggestion_8002549").performClick()
-        composeRule.onNodeWithTag("search_button").performClick()
     }
 
     private fun setAutomaticFallback(enabled: Boolean) {
