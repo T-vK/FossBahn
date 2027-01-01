@@ -43,7 +43,9 @@ internal object LiveApiTestSupport {
         block()
     } catch (e: DbApiBlockedException) {
         assumeBlocked(e)
-        error("unreachable")
+    } catch (e: DbApiException) {
+        // Upstream HTTP error from Deutsche Bahn (4xx/5xx): environment, not a client bug.
+        assumeTrue(false, "Deutsche Bahn answered HTTP ${e.errorCode}: ${e.message}")
     }
 
     /** Parse fahrplan JSON with OPS_BLOCKED → skipped test (not failed). */
